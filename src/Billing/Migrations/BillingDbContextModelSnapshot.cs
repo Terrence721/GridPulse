@@ -28,6 +28,10 @@ namespace GridPulse.Billing.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<decimal>("AmountDue")
                         .HasColumnType("numeric");
 
@@ -36,10 +40,6 @@ namespace GridPulse.Billing.Migrations
 
                     b.Property<DateTimeOffset>("GeneratedAt")
                         .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("MeterId")
-                        .IsRequired()
-                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("PeriodEnd")
                         .HasColumnType("timestamp with time zone");
@@ -56,7 +56,7 @@ namespace GridPulse.Billing.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MeterId", "PeriodStart", "PeriodEnd", "RatePlanType")
+                    b.HasIndex("AccountId", "PeriodStart", "PeriodEnd", "RatePlanType")
                         .IsUnique();
 
                     b.ToTable("Invoices");
