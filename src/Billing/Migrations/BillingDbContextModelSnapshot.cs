@@ -31,6 +31,9 @@ namespace GridPulse.Billing.Migrations
                     b.Property<decimal>("AmountDue")
                         .HasColumnType("numeric");
 
+                    b.Property<DateTimeOffset>("DueDate")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("GeneratedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -52,6 +55,9 @@ namespace GridPulse.Billing.Migrations
                         .HasColumnType("double precision");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MeterId", "PeriodStart", "PeriodEnd", "RatePlanType")
+                        .IsUnique();
 
                     b.ToTable("Invoices");
                 });
