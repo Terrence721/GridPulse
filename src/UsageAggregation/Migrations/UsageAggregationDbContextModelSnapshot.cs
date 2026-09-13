@@ -28,7 +28,7 @@ namespace GridPulse.UsageAggregation.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("MeterId")
+                    b.Property<string>("AccountId")
                         .IsRequired()
                         .HasColumnType("text");
 
@@ -43,7 +43,7 @@ namespace GridPulse.UsageAggregation.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MeterId", "PeriodStart")
+                    b.HasIndex("AccountId", "PeriodStart")
                         .IsUnique();
 
                     b.ToTable("HourlyUsages");
@@ -54,6 +54,10 @@ namespace GridPulse.UsageAggregation.Migrations
                     b.Property<Guid>("ReadingId")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<double>("Kwh")
                         .HasColumnType("double precision");
