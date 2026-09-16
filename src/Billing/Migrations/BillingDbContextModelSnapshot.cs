@@ -41,6 +41,9 @@ namespace GridPulse.Billing.Migrations
                     b.Property<DateTimeOffset>("GeneratedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("PaidAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("PeriodEnd")
                         .HasColumnType("timestamp with time zone");
 
@@ -49,6 +52,16 @@ namespace GridPulse.Billing.Migrations
 
                     b.Property<string>("RatePlanType")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("StripeCheckoutSessionId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StripePaymentIntentId")
                         .HasColumnType("text");
 
                     b.Property<double>("TotalKwh")
