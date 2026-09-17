@@ -45,6 +45,13 @@ namespace GridPulse.AccountCustomer.Migrations
                     b.Property<Guid>("AccountId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("StreetName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("StreetNumber")
+                        .HasColumnType("integer");
+
                     b.HasKey("MeterId");
 
                     b.HasIndex("AccountId");
