@@ -74,6 +74,8 @@ namespace GridPulse.UsageAggregation.Migrations
 
                     b.HasKey("ReadingId");
 
+                    b.HasIndex("MeterId", "Timestamp");
+
                     b.ToTable("ProcessedReadings");
                 });
 #pragma warning restore 612, 618
