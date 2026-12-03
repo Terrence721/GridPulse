@@ -43,6 +43,9 @@
   <Folder Name="/tests/GridOperations.Tests/">
     <Project Path="tests/GridOperations.Tests/GridPulse.GridOperations.Tests.csproj" />
   </Folder>
+  <Folder Name="/tests/GridOperationsGateway.Tests/">
+    <Project Path="tests/GridOperationsGateway.Tests/GridPulse.GridOperationsGateway.Tests.csproj" />
+  </Folder>
   <Folder Name="/tests/MeterSimulator.Tests/">
     <Project Path="tests/MeterSimulator.Tests/GridPulse.MeterSimulator.Tests.csproj" />
   </Folder>

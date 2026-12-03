@@ -22,6 +22,8 @@ src/Identity/keys/
 node_modules/
 dist/
 .vite/
+# Vitest `--coverage` output (c8/istanbul reports), regenerated per run
+coverage/
 *.tsbuildinfo
 npm-debug.log*
 yarn-error.log*

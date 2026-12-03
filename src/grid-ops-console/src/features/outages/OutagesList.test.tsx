@@ -1,0 +1,61 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import OutagesList from './OutagesList'
+
+// Mock the gateway API
+vi.mock('../../app/gatewayApi.ts', () => ({
+  useGetOutagesQuery: vi.fn(),
+}))
+
+const { useGetOutagesQuery } = await import('../../app/gatewayApi.ts')
+
+describe('OutagesList', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders loading state', () => {
+    ;(useGetOutagesQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      error: null,
+    })
+
+    render(<OutagesList />)
+    expect(screen.getByText(/loading outages/i)).toBeInTheDocument()
+  })
+
+  it('renders error state', () => {
+    ;(useGetOutagesQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error('Failed to load'),
+    })
+
+    render(<OutagesList />)
+    expect(screen.getByText(/failed to load outages/i)).toBeInTheDocument()
+  })
+
+  it('renders outages table', () => {
+    const mockOutages = [
+      {
+        id: '1',
+        streetName: 'Main St',
+        streetNumberRangeStart: 100,
+        streetNumberRangeEnd: 200,
+        detectedAt: '2024-01-01T00:00:00Z',
+        status: 'Suspected',
+      },
+    ]
+
+    ;(useGetOutagesQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: mockOutages,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<OutagesList />)
+    expect(screen.getByText('Suspected')).toBeInTheDocument()
+    expect(screen.getByText('100–200 Main St')).toBeInTheDocument()
+  })
+})
