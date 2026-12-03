@@ -23,5 +23,8 @@
     "**/obj/**": true,
     "**/node_modules/**": true,
     "**/.yarn/**": true
-  }
+  },
+  "cSpell.words": [
+    "xunit"
+  ]
 }
