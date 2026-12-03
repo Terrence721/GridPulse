@@ -283,11 +283,12 @@
       Notification Service delivering an actual webhook POST. Three features shipped since: a real Green
       Button/NAESB ESPI usage-data export, a real Stripe test-mode payment integration, and a Grid
       Operations service correlating real outages and work orders from meters that stop transmitting —
-      102 automated tests, six services, one real distributed system. Phase 4a — a Grid Operations
-      console for field crews and dispatchers — is functionally complete and verified live end-to-end:
-      Duende IdentityServer, its BFF gateway, and the React/Redux Toolkit frontend (OIDC login,
-      role-based routing, a Work Orders queue, an Outages view, a map-location feature) are all built
-      and working; automated tests and remaining UI polish are still outstanding.
+      132 automated tests, six services plus an identity provider and a BFF gateway, one real distributed
+      system. Phase 4a — a Grid Operations console for field crews and dispatchers — is functionally
+      complete and verified live end-to-end: Duende IdentityServer, its BFF gateway, and the React/Redux
+      Toolkit frontend (OIDC login, role-based routing, a Work Orders queue, an Outages view, a
+      map-location feature) are all built, working, and under automated tests; an end-to-end gateway
+      smoke test and remaining UI polish are what is left.
     </p>
     <div class="hero-actions">
       <a class="btn primary" href="https://github.com/Terrence721/GridPulse">View the repository →</a>
@@ -307,11 +308,11 @@
   <div class="wrap">
     <div class="manifest-row">
       <div class="manifest-cell"><span class="v">Phase 4a</span><span class="k">Identity + gateway + frontend live</span></div>
-      <div class="manifest-cell"><span class="v">296</span><span class="k">commits</span></div>
-      <div class="manifest-cell"><span class="v">30</span><span class="k">issues tracked</span></div>
+      <div class="manifest-cell"><span class="v">414</span><span class="k">commits</span></div>
+      <div class="manifest-cell"><span class="v">47</span><span class="k">issues tracked</span></div>
       <div class="manifest-cell"><span class="v">26</span><span class="k">real bugs found</span></div>
-      <div class="manifest-cell"><span class="v">13.5.4</span><span class="k">Aspire CLI</span></div>
-      <div class="manifest-cell"><span class="v">102</span><span class="k">tests, all passing</span></div>
+      <div class="manifest-cell"><span class="v">13.6.5</span><span class="k">Aspire CLI</span></div>
+      <div class="manifest-cell"><span class="v">132</span><span class="k">tests, all passing</span></div>
     </div>
   </div>
 </div>
@@ -353,11 +354,12 @@
       actual webhook POST. Three features shipped after Phase 3, ahead of the dashboard: a real Green
       Button/NAESB ESPI usage-data export, a real Stripe test-mode payment integration closing the loop
       from usage to billing to actual payment collection, and a Grid Operations service correlating real
-      outages and work orders from meters that stop transmitting. All of it verified live end-to-end, 102
+      outages and work orders from meters that stop transmitting. All of it verified live end-to-end, 132
       tests passing. Phase 4a — a Grid Operations console for field crews and dispatchers — is
       functionally complete and live-verified: Duende IdentityServer, its BFF gateway, and the
-      React/Redux Toolkit frontend are all built and working (automated tests and UI polish still
-      outstanding), and the customer billing dashboard, CI/CD, and full observability follow after —
+      React/Redux Toolkit frontend are all built, working, and covered by 30 tests of their own (23
+      gateway, 7 frontend), with an end-to-end gateway smoke test and UI polish still outstanding, and
+      the customer billing dashboard, CI/CD, and full observability follow after —
       each scaffolded one file or folder at a step with nothing batched ahead of review.
     </p>
     <div class="twocol">
@@ -829,11 +831,12 @@
         webhook actually received. Usage Aggregation also exports real Green Button/NAESB ESPI usage data
         over HTTP, Billing collects real Stripe test-mode payments — a real card charged, a real webhook
         verified and applied — and Grid Operations correlates real outages and work orders from meters
-        that stop transmitting, confirmed against a real stopped meter. Backed by 102 automated tests,
-        including an end-to-end smoke test that spins up the whole stack and walks a reading all the way
-        through to a delivered invoice. Phase 4a — the Grid Operations console's Identity server, BFF
-        gateway, and React frontend — is all built and live-verified too; automated tests and UI polish
-        still outstanding.</p>
+        that stop transmitting, confirmed against a real stopped meter. Backed by 132 automated tests —
+        118 .NET (xUnit, on .NET 10) and 14 Vitest across both JavaScript workspaces — including an
+        end-to-end smoke test that spins up the whole stack and walks a reading all the way through to a
+        delivered invoice. Phase 4a — the Grid Operations console's Identity server, BFF gateway, and React
+        frontend — is all built and live-verified too, under 30 tests of its own; a gateway smoke test
+        against the real stack and UI polish still outstanding.</p>
       </div>
       <div class="card">
         <h3>Nothing here is unverified</h3>

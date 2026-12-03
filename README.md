@@ -6,7 +6,7 @@
 [![CodeQL](https://github.com/Terrence721/GridPulse/actions/workflows/codeql.yml/badge.svg)](https://github.com/Terrence721/GridPulse/actions/workflows/codeql.yml)
 
 <!-- markdownlint-disable-next-line MD036 -->
-**Status:** Phases 1 through 3 all complete, plus three post-Phase-3 features — Green Button/NAESB ESPI data export, a real Stripe payment integration, and Grid Operations (outage detection & work orders), all live-verified. All six services (Account/Customer Service, Meter Simulator, Usage Aggregation, Billing, Grid Operations, Notification Service) run end-to-end over real Kafka events through a real Confluent Schema Registry. **Phase 4a (Grid Operations console) is functionally complete and live-verified** — Duende IdentityServer, the Grid Operations BFF gateway, and the React/Redux Toolkit frontend (OIDC login, role-based routing, a Work Orders queue, an Outages view, a map-location feature) are all built and live-verified end-to-end; automated tests and remaining UI polish are still outstanding. See [Build Phases](#-build-phases).
+**Status:** Phases 1 through 3 all complete, plus three post-Phase-3 features — Green Button/NAESB ESPI data export, a real Stripe payment integration, and Grid Operations (outage detection & work orders), all live-verified. All six services (Account/Customer Service, Meter Simulator, Usage Aggregation, Billing, Grid Operations, Notification Service) run end-to-end over real Kafka events through a real Confluent Schema Registry. **Phase 4a (Grid Operations console) is functionally complete and live-verified** — Duende IdentityServer, the Grid Operations BFF gateway, and the React/Redux Toolkit frontend (OIDC login, role-based routing, a Work Orders queue, an Outages view, a map-location feature) are all built and live-verified end-to-end, and now under automated tests — **118 .NET + 14 Vitest tests, 132 total, all passing**. Remaining: an `AppHost.Tests` smoke test that drives the gateway against the real stack, and UI polish. See [Build Phases](#-build-phases).
 
 GridPulse is a self-contained, event-driven platform simulating a utility company's meter-reading, usage-aggregation, and billing pipeline. It's an original portfolio project (not a fork or a cloned tutorial) built to demonstrate principal-level system design: distributed systems, microservices decomposition, event streaming, resilient service-to-service communication, CI/CD, and production-grade observability. The domain is utility metering/billing, but the pipeline shape — high-volume telemetry in, aggregation, billing out — generalizes to IoT sensor networks, subscription usage billing, or order processing.
 
@@ -75,7 +75,7 @@ Grid Operations BFF / API Gateway       — separate from the customer-facing ga
         ▼
 Outage & Work Order Dashboard           — its own frontend for field crews/dispatchers:
 (React + Redux Toolkit)                   work-order queue, outages view, map-location links —
-                                           Phase 4a, live-verified (tests/polish outstanding)
+                                           Phase 4a, live-verified (Vitest-covered; polish left)
 
 Account/Customer Service (.NET)         — owns customer & meter registration, REST API, built
         │
@@ -99,7 +99,7 @@ Tracked in detail in [`todo.md`](todo.md) (the source of truth) and the [project
 - [x] **Phase 1 — Core loop, no Kafka.** Meter Simulator → Usage Aggregation → Billing via direct REST calls, single Postgres DB.
 - [x] **Phase 2 — Introduce Kafka.** Replace REST calls between services with Kafka topics; add a schema registry.
 - [x] **Phase 3 — Polyglot + accounts.** Add the Node.js Notification Service and the Account/Customer Service.
-- [ ] **Phase 4a — Grid Operations console.** Duende IdentityServer, the Grid Operations BFF gateway, and the React/Redux Toolkit frontend are all built and live-verified end-to-end; automated tests and remaining UI polish still outstanding.
+- [ ] **Phase 4a — Grid Operations console.** Duende IdentityServer, the Grid Operations BFF gateway, and the React/Redux Toolkit frontend are all built and live-verified end-to-end, under automated tests (23 gateway + 7 frontend Vitest). Left open: an `AppHost.Tests` gateway smoke test and remaining UI polish.
 - [ ] **Phase 4b — Customer billing dashboard.** Build the React/Redux Toolkit dashboard and BFF gateway for usage/billing — deferred until Phase 4a ships (needs new `Billing`/`UsageAggregation` read endpoints first).
 - [ ] **Phase 5 — CI/CD.** GitHub Actions build/test/containerize/deploy pipeline.
 - [ ] **Phase 6 — Observability & resiliency.** OpenTelemetry, dashboards, retries/circuit breakers, dead-letter queues, chaos testing.
@@ -141,7 +141,7 @@ Open [`GridPulse.code-workspace`](GridPulse.code-workspace) in VS Code for the c
 ### Prerequisites
 
 - .NET 10 SDK
-- [Aspire CLI](https://aspire.dev) 13.5.4+ (`irm https://aspire.dev/install.ps1 | iex` on Windows, `curl -sSL https://aspire.dev/install.sh | bash` on Linux/macOS) — matches this repo's `Aspire.Hosting.*` NuGet package version
+- [Aspire CLI](https://aspire.dev) **13.6.5** (`irm https://aspire.dev/install.ps1 | iex` on Windows, `curl -sSL https://aspire.dev/install.sh | bash` on Linux/macOS) — matches this repo's `Aspire.Hosting.*` NuGet package version. 13.6.5 is the release that patches [GHSA-f7vh-h5g3-7jrh](https://github.com/advisories/GHSA-f7vh-h5g3-7jrh); don't downgrade below it.
 - Docker Desktop (for Postgres, Kafka, and the Confluent Schema Registry)
 - Node.js 20+ with [Corepack](https://nodejs.org/api/corepack.html) enabled (`corepack enable`) — resolves the pinned **Yarn 4.18.0** automatically for the Notification Service, added in Phase 3
 - [Stripe CLI](https://stripe.com/docs/stripe-cli) (optional, only for exercising the real payment flow locally) — `stripe listen --forward-to http://localhost:5102/webhooks/stripe` forwards real test-mode webhooks with no public tunnel needed; see `docs/architecture.md`'s Stripe entry for the full local-verification runbook
