@@ -23,8 +23,9 @@ jobs:
       - name: Install Aspire CLI
         # AppHost.Tests references AppHost, whose SDK requires the Aspire CLI
         # bundle to build (ASPIRE009) even though its own tests are excluded
-        # below. Pinned to match the Aspire.Hosting.* package version.
-        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.5.4
+        # below. Pinned to match the Aspire.Hosting.* package version (13.6.5 —
+        # the release that patches GHSA-f7vh-h5g3-7jrh).
+        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.6.5
 
       - name: Run fast tests
         # AppHost.Tests' CoreLoopSmokeTests spins up the full real stack
@@ -36,8 +37,8 @@ jobs:
         # passed.
         run: dotnet test GridPulse.slnx --filter "FullyQualifiedName!~AppHost.Tests" --ignore-exit-code 8
 
-  notification-service-tests:
-    name: Notification Service tests
+  javascript-tests:
+    name: JavaScript tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -55,4 +56,9 @@ jobs:
         run: yarn install --immutable
 
       - name: Run tests
-        run: yarn workspace notification-service test
+        # Every JS workspace that has a test script: the notification service
+        # and the grid-ops console (Vite test runner + Testing Library over the outage
+        # and work-order screens).
+        run: |
+          yarn workspace notification-service test
+          yarn workspace grid-ops-console test
