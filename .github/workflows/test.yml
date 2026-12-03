@@ -27,6 +27,21 @@ jobs:
         # the release that patches GHSA-f7vh-h5g3-7jrh).
         run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.6.5
 
+      - name: Audit NuGet packages
+        # Runs after the Aspire CLI install because restoring AppHost needs it.
+        # dotnet list package --vulnerable exits 0 whether or not it finds
+        # anything (verified against a probe project pinned to log4net 2.0.8 and
+        # Newtonsoft.Json 12.0.2), so the gate has to read the output itself.
+        # --include-transitive is the point: the vulnerable pin usually lands in
+        # the transitive tree, not in a csproj.
+        run: |
+          report=$(dotnet list GridPulse.slnx package --vulnerable --include-transitive --format json)
+          echo "$report"
+          if echo "$report" | grep -q '"severity"'; then
+            echo "::error::Vulnerable NuGet packages resolved — advisory URLs are in the report above."
+            exit 1
+          fi
+
       - name: Run fast tests
         # AppHost.Tests' CoreLoopSmokeTests spins up the full real stack
         # (Kafka, Postgres, schema-registry) and takes several minutes — it
@@ -54,6 +69,16 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --immutable
+
+      - name: Audit npm packages
+        # Unlike the NuGet audit above, yarn npm audit does fail on findings
+        # (exit 1 with a vulnerable pin, 0 when clean — checked against a probe
+        # workspace pinned to vite 8.3.0). --all covers every workspace in the
+        # Yarn catalog, and --severity high keeps the gate on the severities we
+        # act on instead of failing on a low-severity advisory nobody can fix
+        # yet. Raise to --all severities once the tree stays clean through a
+        # full release cycle.
+        run: yarn npm audit --all --severity high
 
       - name: Run tests
         # Every JS workspace that has a test script: the notification service
