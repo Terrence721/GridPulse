@@ -47,10 +47,11 @@ jobs:
       - name: Install Aspire CLI
         if: matrix.build-mode == 'manual'
         # AppHost's SDK requires the Aspire CLI bundle to build (ASPIRE009) and hosted
-        # runners don't have it. Pinned to match the Aspire.Hosting.* package version.
+        # runners don't have it. Pinned to match the Aspire.Hosting.* package version
+        # (13.6.5 — the release that patches GHSA-f7vh-h5g3-7jrh).
         # The script detects $GITHUB_ACTIONS and appends its install dir to $GITHUB_PATH
         # itself, so no manual PATH wiring is needed here.
-        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.5.4
+        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.6.5
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
