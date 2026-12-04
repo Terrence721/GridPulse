@@ -9,9 +9,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Confluent.Kafka and Moq are named explicitly rather than relied on through
+         the project reference: these tests mock IConsumer and throw ConsumeException
+         themselves, the same reason GridOperationsGateway.Tests names Confluent.Kafka. -->
+    <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="xunit.v3" Version="4.0.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
   </ItemGroup>

@@ -1,0 +1,315 @@
+using Confluent.Kafka;
+using GridPulse.UsageAggregation.Avro;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Moq;
+
+namespace GridPulse.UsageAggregation.Tests;
+
+public sealed class MeterReadingConsumerTests
+{
+    // A real ILogger double rather than Mock<ILogger>: ILogger.Log is generic, and a
+    // Moq verify expression can only ever describe one Log<TState> instantiation, while
+    // LogWarning actually invokes Log<FormattedLogValues>. Capturing the formatted output
+    // sidesteps that matching problem and asserts on what was really logged.
+    // (Same shape as AnomalyRelayConsumerTests' helper.)
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception), exception));
+    }
+
+    // ReadingProcessor publishes after SaveChanges, so a publisher that records (and can
+    // be made to fail) both proves the consumer reached the processor and gives the test a
+    // completion signal to wait on instead of guessing at a delay. StartAsync returns
+    // before the poll loop's first iteration finishes, so stopping too early would race
+    // the very behavior under test.
+    private sealed class RecordingUsageAggregatedPublisher : IUsageAggregatedPublisher
+    {
+        private readonly TaskCompletionSource _firstPublish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<HourlyUsage> Published { get; } = [];
+        public Task FirstPublish => _firstPublish.Task;
+
+        public Task PublishAsync(HourlyUsage hourlyUsage, CancellationToken cancellationToken)
+        {
+            Published.Add(hourlyUsage);
+            _firstPublish.TrySetResult();
+            return Task.CompletedTask;
+        }
+    }
+
+    private static UsageAggregationDbContext CreateContext(string databaseName)
+    {
+        var options = new DbContextOptionsBuilder<UsageAggregationDbContext>()
+            .UseInMemoryDatabase(databaseName)
+            .Options;
+
+        return new UsageAggregationDbContext(options);
+    }
+
+    // The consumer resolves ReadingProcessor through IServiceScopeFactory, exactly as the
+    // registered host does, so the tests wire a real provider rather than mocking the
+    // processor (which is sealed and unmockable anyway). contextFactory lets a test fail
+    // scope resolution to stand in for a transient database failure.
+    private static ServiceProvider BuildProvider(
+        string databaseName,
+        IUsageAggregatedPublisher publisher,
+        Func<UsageAggregationDbContext>? contextFactory = null)
+    {
+        var services = new ServiceCollection();
+        services.AddScoped(_ => contextFactory is null ? CreateContext(databaseName) : contextFactory());
+        services.AddSingleton(publisher);
+        services.AddScoped(sp => new ReadingProcessor(
+            sp.GetRequiredService<UsageAggregationDbContext>(),
+            sp.GetRequiredService<IUsageAggregatedPublisher>()));
+
+        return services.BuildServiceProvider();
+    }
+
+    private static ConsumeResult<string, MeterReadingRaw> Reading(
+        string meterId,
+        string accountId,
+        DateTimeOffset timestamp,
+        double kwh,
+        string readingId) =>
+        new()
+        {
+            Message = new Message<string, MeterReadingRaw>
+            {
+                Key = meterId,
+                Value = new MeterReadingRaw
+                {
+                    MeterId = meterId,
+                    AccountId = accountId,
+                    TimestampUnixMilliseconds = timestamp.ToUnixTimeMilliseconds(),
+                    Kwh = kwh,
+                    ReadingId = readingId
+                }
+            }
+        };
+
+    // A mocked Consume returns instantly, so a bare Returns(...) turns the poll loop into
+    // a spin that processes the same message thousands of times before the test can stop
+    // it. Sequencing a final call that throws OperationCanceledException stands in for the
+    // real consumer unblocking on shutdown, which ExecuteAsync reads as "stop polling".
+    private static async Task WaitForAsync(Task signal, MeterReadingConsumer service)
+    {
+        var completed = await Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(10)));
+        if (completed != signal)
+        {
+            throw new TimeoutException("MeterReadingConsumer never reached the point the test was waiting for.");
+        }
+
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SubscribesAndProcessesReading_WithFieldsMappedToTheRequest()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+        var readingId = Guid.NewGuid();
+        var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(Reading("MTR-100-Elm St", "ACC-1", timestamp, 2.5, readingId.ToString()))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        consumer.Verify(c => c.Subscribe("meter.readings.raw"), Times.Once);
+
+        await using var dbContext = CreateContext(databaseName);
+        var processed = Assert.Single(dbContext.ProcessedReadings);
+        Assert.Equal(readingId, processed.ReadingId);
+        Assert.Equal("MTR-100-Elm St", processed.MeterId);
+        Assert.Equal("ACC-1", processed.AccountId);
+        Assert.Equal(2.5, processed.Kwh);
+        // The Avro field is a unix-milliseconds long; the request carries a DateTimeOffset.
+        Assert.Equal(timestamp, processed.Timestamp);
+
+        // The rollup row is ReadingProcessor's own contract, but its presence proves the
+        // consumer wired the whole path rather than just swallowing the message.
+        var hourlyUsage = Assert.Single(dbContext.HourlyUsages);
+        Assert.Equal(2.5, hourlyUsage.TotalKwh);
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SkipsReading_WithEmptyAccountId_AndKeepsPolling()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+        var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+        var skippedReadingId = Guid.NewGuid();
+        var goodReadingId = Guid.NewGuid();
+
+        // The second message only gets processed because the first was skipped without
+        // killing the loop - so waiting on its publish proves both halves at once.
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(Reading("MTR-100-Elm St", "", timestamp, 2.5, skippedReadingId.ToString()))
+            .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        await using var dbContext = CreateContext(databaseName);
+        var processed = Assert.Single(dbContext.ProcessedReadings);
+        Assert.Equal(goodReadingId, processed.ReadingId);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == $"Skipping meter reading {skippedReadingId} from MTR-100-Elm St with no AccountId");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SkipsReading_WithUnparseableReadingId_AndKeepsPolling()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+        var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+        var goodReadingId = Guid.NewGuid();
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(Reading("MTR-100-Elm St", "ACC-1", timestamp, 2.5, "not-a-guid"))
+            .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        await using var dbContext = CreateContext(databaseName);
+        var processed = Assert.Single(dbContext.ProcessedReadings);
+        Assert.Equal(goodReadingId, processed.ReadingId);
+        Assert.Empty(dbContext.HourlyUsages.Where(u => u.TotalKwh == 2.5));
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping meter reading from MTR-100-Elm St with invalid ReadingId 'not-a-guid'");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LogsAndKeepsPolling_OnConsumeException()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+
+        // The second poll only runs because the first one's ConsumeException was caught and
+        // the loop continued - so waiting on it proves both that the failure did not kill
+        // the hosted service and that it was logged.
+        var secondPollStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        var polls = 0;
+        consumer.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            if (++polls == 1)
+            {
+                throw new ConsumeException(null, new Error(ErrorCode.Local_Fail));
+            }
+
+            secondPollStarted.SetResult();
+            throw new OperationCanceledException();
+        });
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(secondPollStarted.Task, service);
+
+        // Nothing reached the processor: there was no message to process.
+        Assert.Empty(publisher.Published);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Failed to consume a meter reading message" &&
+            e.Exception is ConsumeException);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ProcessorFailure_LogsAndDoesNotStopTheHostedService()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+        var failedReadingId = Guid.NewGuid();
+        var goodReadingId = Guid.NewGuid();
+
+        // The first reading's scope resolution throws, standing in for a transient database
+        // error. A BackgroundService whose ExecuteAsync faults would take the whole host
+        // down (BackgroundServiceExceptionBehavior.StopHost), so the guard under test is
+        // that one bad reading neither stops the loop nor faults the service.
+        var scopeAttempts = 0;
+        var provider = BuildProvider(databaseName, publisher, () =>
+        {
+            if (++scopeAttempts == 1)
+            {
+                throw new InvalidOperationException("simulated transient database failure");
+            }
+
+            return CreateContext(databaseName);
+        });
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(Reading("MTR-100-Elm St", "ACC-1", timestamp, 2.5, failedReadingId.ToString()))
+            .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        await using var dbContext = CreateContext(databaseName);
+        var processed = Assert.Single(dbContext.ProcessedReadings);
+        Assert.Equal(goodReadingId, processed.ReadingId);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == $"Failed to process meter reading {failedReadingId} from MTR-100-Elm St" &&
+            e.Exception is InvalidOperationException);
+
+        // The recovery claim in MeterReadingConsumer's catch block, asserted directly:
+        // ExecuteAsync did not fault, so the host would have kept consuming.
+        Assert.NotNull(service.ExecuteTask);
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+}
