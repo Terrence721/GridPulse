@@ -27,6 +27,23 @@ jobs:
             10.0.x
             11.0.x
 
+      - name: Setup Node.js
+        # The smoke test stands up the AppHost, whose WithYarn() installers
+        # (notification-service, grid-ops-console) run "yarn install" from
+        # child processes of the DCP orchestrator. The workspace package.json
+        # pins "packageManager": "yarn@4.18.0", and a runner's global yarn is
+        # 1.22.22, so those installers fail unless Corepack is in the way.
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Enable Corepack
+        # The yarn install runs inside the orchestrator's child processes,
+        # not as a workflow step, so "corepack enable" is what makes a plain
+        # "yarn" resolve to the pinned yarn 4.18.0 instead of the runner's
+        # global yarn 1.22.22.
+        run: corepack enable
+
       - name: Install Aspire CLI
         # Pinned to 17.0.0 — the 17-series release that ships the CLI
         # binaries — to match the Aspire.Hosting.* 17.0.x packages (17.0.1
