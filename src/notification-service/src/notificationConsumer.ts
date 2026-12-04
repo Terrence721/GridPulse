@@ -11,6 +11,25 @@ interface BillingInvoiceGenerated {
   dueDate: number;
 }
 
+/**
+ * Handles one decoded billing-invoice-generated message.
+ * Exported for direct unit testing — production code wires it through
+ * {@link runNotificationConsumer}.
+ */
+export async function handleInvoiceGeneratedMessage(
+  invoice: BillingInvoiceGenerated,
+  accountCustomerBaseUrl: string
+): Promise<void> {
+  const webhookUrl = await getAccountWebhookUrl(accountCustomerBaseUrl, invoice.accountId);
+
+  await sendInvoiceNotification(webhookUrl, {
+    invoiceId: invoice.invoiceId,
+    accountId: invoice.accountId,
+    amountDue: invoice.amountDue,
+    dueDate: new Date(invoice.dueDate).toISOString()
+  });
+}
+
 export async function runNotificationConsumer(config: Config): Promise<void> {
   const kafka = new Kafka({ brokers: config.kafkaBrokers, clientId: "notification-service" });
   const consumer = kafka.consumer({ groupId: "notification-service" });
@@ -44,14 +63,7 @@ export async function runNotificationConsumer(config: Config): Promise<void> {
       }
 
       try {
-        const webhookUrl = await getAccountWebhookUrl(config.accountCustomerBaseUrl, invoice.accountId);
-
-        await sendInvoiceNotification(webhookUrl, {
-          invoiceId: invoice.invoiceId,
-          accountId: invoice.accountId,
-          amountDue: invoice.amountDue,
-          dueDate: new Date(invoice.dueDate).toISOString()
-        });
+        await handleInvoiceGeneratedMessage(invoice, config.accountCustomerBaseUrl);
       } catch (error) {
         // A delivery failure (account lookup or the webhook itself) shouldn't
         // crash the whole consumer the way a malformed message does above —
@@ -59,8 +71,8 @@ export async function runNotificationConsumer(config: Config): Promise<void> {
         // gives up and leaves the group entirely, blocking every other
         // invoice's notification along with this one. Log and move on
         // instead; webhook delivery here is best-effort, not guaranteed.
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(`Failed to deliver notification for invoice ${invoice.invoiceId}: ${message}`);
+        const msg = error instanceof Error ? error.message : String(error);
+        console.error(`Failed to deliver notification for invoice ${invoice.invoiceId}: ${msg}`);
       }
     }
   });
