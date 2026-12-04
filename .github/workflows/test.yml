@@ -82,7 +82,7 @@ jobs:
           fi
 
       - name: Run fast tests
-        # AppHost.Tests contains only CoreLoopSmokeTests, which spins up the full
+        # AppHost.Tests includes CoreLoopSmokeTests, which spins up the full
         # real stack (Kafka, Postgres, schema-registry) and takes several minutes.
         # It runs below on its own after the fast gate passes; both steps share
         # the same ubuntu-latest runner, which has Docker built in.

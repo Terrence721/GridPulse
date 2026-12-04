@@ -94,7 +94,7 @@ public sealed class CoreLoopSmokeTests
         var deadline = DateTime.UtcNow.AddSeconds(60);
         while (DateTime.UtcNow < deadline && invoice is null)
         {
-            var result = consumer.Consume(TimeSpan.FromSeconds(1));
+            var result = ConsumeInvoice(() => consumer.Consume(TimeSpan.FromSeconds(1)));
             if (result is not null && result.Message.Value.AccountId == accountId)
             {
                 invoice = result.Message.Value;
@@ -104,5 +104,18 @@ public sealed class CoreLoopSmokeTests
         Assert.NotNull(invoice);
         Assert.Equal(accountId, invoice.AccountId);
         Assert.True(invoice.AmountDue > 0);
+    }
+
+    internal static ConsumeResult<string, BillingInvoiceGenerated>? ConsumeInvoice(
+        Func<ConsumeResult<string, BillingInvoiceGenerated>?> consume)
+    {
+        try
+        {
+            return consume();
+        }
+        catch (ConsumeException ex) when (ex.Error.Code == ErrorCode.UnknownTopicOrPart)
+        {
+            return null;
+        }
     }
 }
