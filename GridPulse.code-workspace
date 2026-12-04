@@ -38,7 +38,13 @@
     },
 
     "cSpell.enabled": true,
-    "editor.formatOnSave": true
+    "editor.formatOnSave": true,
+    "cSpell.words": [
+      "Correlator",
+      "dedup",
+      "Serdes",
+      "slnx"
+    ]
   },
   "extensions": {
     "recommendations": [

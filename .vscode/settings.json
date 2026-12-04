@@ -1,5 +1,6 @@
 {
   "dotnet.defaultSolution": "GridPulse.slnx",
+  "dotnet.test.filter": "FullyQualifiedName!~AppHost.Tests",
 
   "files.exclude": {
     "**/bin": true,
@@ -25,6 +26,7 @@
     "**/.yarn/**": true
   },
   "cSpell.words": [
+    "Transitioner",
     "xunit"
   ]
 }
