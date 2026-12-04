@@ -35,14 +35,17 @@ jobs:
         run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
 
       - name: Trust HTTPS dev certificate
-        # Aspire 17's DCP serves service endpoints over HTTPS with the
-        # shared .NET development certificate (~/.aspnet/dev-certs on
-        # Linux). A fresh runner has neither generated nor trusted it, so
-        # DCP warns "No trusted Aspire development certificate was found"
-        # and the smoke test's HTTPS calls die with UntrustedRoot. This
-        # generates the cert and registers it in the system trust store;
-        # GitHub runners have passwordless sudo, which the trust step uses.
-        run: dotnet dev-certs https --trust
+        # Aspire 17's DCP serves service endpoints over HTTPS with the shared
+        # .NET development certificate. A fresh runner has none, so DCP falls
+        # back to an untrusted ephemeral cert and the smoke test's HTTPS calls
+        # die with UntrustedRoot. On Linux, dev-certs implements --trust by
+        # writing hashed symlinks into ~/.aspnet/dev-certs/trust, and OpenSSL
+        # only honors directories listed in SSL_CERT_DIR - without that
+        # export the step exits 4 ("trust directory must be listed in
+        # SSL_CERT_DIR"). No sudo needed: everything stays in $HOME.
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust"
+          dotnet dev-certs https --trust
 
       - name: Audit NuGet packages
         # Runs after the Aspire CLI install because restoring AppHost needs it.
@@ -74,6 +77,11 @@ jobs:
       - name: Run smoke test
         # Full end-to-end integration test: spins up Kafka, Postgres, Schema Registry,
         # and every service. Requires Docker (available on ubuntu-latest).
+        # SSL_CERT_DIR points the OpenSSL trust checks (test host, DCP, and the
+        # spawned .NET services) at both the system CA store and the trusted dev
+        # certificate from the step above.
+        env:
+          SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
         run: dotnet test tests/AppHost.Tests
 
   javascript-tests:
