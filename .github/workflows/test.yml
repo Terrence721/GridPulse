@@ -34,6 +34,16 @@ jobs:
         # above.
         run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
 
+      - name: Trust HTTPS dev certificate
+        # Aspire 17's DCP serves service endpoints over HTTPS with the
+        # shared .NET development certificate (~/.aspnet/dev-certs on
+        # Linux). A fresh runner has neither generated nor trusted it, so
+        # DCP warns "No trusted Aspire development certificate was found"
+        # and the smoke test's HTTPS calls die with UntrustedRoot. This
+        # generates the cert and registers it in the system trust store;
+        # GitHub runners have passwordless sudo, which the trust step uses.
+        run: dotnet dev-certs https --trust
+
       - name: Audit NuGet packages
         # Runs after the Aspire CLI install because restoring AppHost needs it.
         # dotnet list package --vulnerable exits 0 whether or not it finds
