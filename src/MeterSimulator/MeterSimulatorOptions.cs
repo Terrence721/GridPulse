@@ -22,4 +22,7 @@ public sealed class MeterSimulatorOptions
 
     [Required(AllowEmptyStrings = false, ErrorMessage = "ZipCode must be set by the field engineer for this deployment.")]
     public string ZipCode { get; set; } = string.Empty;
+
+    /// <summary>True when running under CI smoke tests. Skips address/account validation so the simulator can start without real data.</summary>
+    public bool SmokeTest { get; set; }
 }

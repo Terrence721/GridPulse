@@ -32,6 +32,17 @@ public sealed class Worker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // In smoke-test mode the simulator skips address/account validation so it can start
+        // without real Census data. Without a populated lookup cache there are no valid
+        // account IDs to attach to readings, so the producer loop is skipped entirely and
+        // the process stays alive only until the host shuts down (the test sends its own
+        // messages directly via ProduceAsync).
+        if (_accountLookupCache.IsEmpty)
+        {
+            await Task.Delay(Timeout.Infinite, stoppingToken);
+            return;
+        }
+
         var meterIds = _meterIdFactory.Create(_options.StreetName, _options.StartingAddress, _options.BuildingsPerSide).Select(m => m.MeterId).ToList();
         var interval = TimeSpan.FromSeconds(_options.IntervalSeconds);
 

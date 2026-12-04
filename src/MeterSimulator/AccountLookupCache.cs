@@ -10,4 +10,7 @@ public sealed class AccountLookupCache
     }
 
     public Guid GetAccountId(string meterId) => _accountIdsByMeterId![meterId];
+
+    /// <summary>Returns true when no accounts have been populated. Used by the worker to skip reading production in smoke-test mode.</summary>
+    public bool IsEmpty => _accountIdsByMeterId is null;
 }

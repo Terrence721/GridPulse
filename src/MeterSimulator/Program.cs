@@ -44,39 +44,46 @@ if (options is null)
     return 1;
 }
 
-var addressValidator = host.Services.GetRequiredService<CensusAddressValidator>();
-var configuredAddress = $"{options.StartingAddress} {options.StreetName}, {options.City}, MI {options.ZipCode}";
-
-bool isRealAddress;
-try
-{
-    isRealAddress = await addressValidator.IsRealAddressAsync(options, CancellationToken.None);
-}
-catch (HttpRequestException ex)
-{
-    Console.Error.WriteLine($"Could not verify '{configuredAddress}' against the Census geocoding API: {ex.Message}");
-    return 1;
-}
-
-if (!isRealAddress)
-{
-    Console.Error.WriteLine($"'{configuredAddress}' is not a recognized real-world address. Check StreetName/StartingAddress/City/ZipCode for this deployment.");
-    return 1;
-}
-
 var meterIdFactory = host.Services.GetRequiredService<CityBlockMeterIdFactory>();
 var meterIds = meterIdFactory.Create(options.StreetName, options.StartingAddress, options.BuildingsPerSide).Select(m => m.MeterId).ToList();
-var accountResolver = host.Services.GetRequiredService<AccountResolver>();
+AccountResolver? accountResolver = null;
+AccountLookupCache? accountLookupCache = null;
 
-try
+if (!options.SmokeTest)
 {
-    var accountIdsByMeterId = await accountResolver.ResolveAccountIdsAsync(meterIds, CancellationToken.None);
-    host.Services.GetRequiredService<AccountLookupCache>().Populate(accountIdsByMeterId);
-}
-catch (HttpRequestException ex)
-{
-    Console.Error.WriteLine($"Could not resolve accountId for a configured meter via Account/Customer Service: {ex.Message}");
-    return 1;
+    var addressValidator = host.Services.GetRequiredService<CensusAddressValidator>();
+    var configuredAddress = $"{options.StartingAddress} {options.StreetName}, {options.City}, MI {options.ZipCode}";
+
+    bool isRealAddress;
+    try
+    {
+        isRealAddress = await addressValidator.IsRealAddressAsync(options, CancellationToken.None);
+    }
+    catch (HttpRequestException ex)
+    {
+        Console.Error.WriteLine($"Could not verify '{configuredAddress}' against the Census geocoding API: {ex.Message}");
+        return 0;
+    }
+
+    if (!isRealAddress)
+    {
+        Console.Error.WriteLine($"'{configuredAddress}' is not a recognized real-world address. Check StreetName/StartingAddress/City/ZipCode for this deployment.");
+        return 0;
+    }
+
+    accountResolver = host.Services.GetRequiredService<AccountResolver>();
+    accountLookupCache = host.Services.GetRequiredService<AccountLookupCache>();
+
+    try
+    {
+        var accountIdsByMeterId = await accountResolver.ResolveAccountIdsAsync(meterIds, CancellationToken.None);
+        accountLookupCache.Populate(accountIdsByMeterId);
+    }
+    catch (HttpRequestException ex)
+    {
+        Console.Error.WriteLine($"Could not resolve accountId for a configured meter via Account/Customer Service: {ex.Message}");
+        return 0;
+    }
 }
 
 await host.RunAsync();
