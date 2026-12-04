@@ -5,12 +5,13 @@ using System.Reflection;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-// DistributedApplicationTestingBuilder.CreateAsync<Projects.GridPulse_AppHost> compiles the
-// AppHost as a project reference and invokes this same entry point inside the test host's
-// own process, so the AppHost's launch-time choices have to tell the two modes apart.
-// Aspire 13.6.5 has no IsTestRunMode flag (ExecutionContext only distinguishes Run from
-// Publish), so the reliable signal is the process identity: a standalone AppHost starts
-// from this assembly's Main, while under AppHost.Tests the entry assembly is the test one.
+// The AppHost is a plain Microsoft.NET.Sdk project (Aspire 17), so services are added by
+// path via Aspire.Hosting.Dotnet rather than by generated type. DistributedApplicationTestingBuilder.CreateAsync
+// in the test project still invokes this entry point inside the test host's own process, so
+// the AppHost's launch-time choices have to tell the two modes apart. Aspire 17 has no
+// IsTestRunMode flag (ExecutionContext only distinguishes Run from Publish), so the
+// reliable signal is the process identity: a standalone AppHost starts from this
+// assembly's Main, while under AppHost.Tests the entry assembly is the test one.
 // This matters for more than tidiness - the cleanup sweep below matches processes by
 // "<repo path> in the command line", and the test host matches that exactly, so running it
 // under a test run kills the very process reporting the test result.
@@ -59,7 +60,7 @@ var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => "sk_test_g
 var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => "whsec_gridpulse_placeholder", secret: true);
 var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => "smoke-test-client-secret", secret: true);
 
-var accountCustomer = builder.AddProject<Projects.GridPulse_AccountCustomer>("account-customer")
+var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
     .WithReference(accountsDb)
     .WaitFor(accountsDb)
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
@@ -68,11 +69,11 @@ var accountCustomer = builder.AddProject<Projects.GridPulse_AccountCustomer>("ac
     .WithEnvironment("AccountSeed__BuildingsPerSide", buildingsPerSide)
     .WithEnvironment("AccountSeed__NotificationWebhookUrl", notificationWebhookUrl);
 
-var identity = builder.AddProject<Projects.GridPulse_Identity>("identity")
+var identity = builder.AddDotnetProject("identity", "../Identity/GridPulse.Identity.csproj")
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("SmokeTestClient__Secret", identitySmokeTestClientSecret);
 
-builder.AddProject<Projects.GridPulse_UsageAggregation>("usage-aggregation")
+builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
     .WithReference(gridpulseDb)
     .WaitFor(gridpulseDb)
     .WithReference(kafka)
@@ -81,7 +82,7 @@ builder.AddProject<Projects.GridPulse_UsageAggregation>("usage-aggregation")
     .WaitFor(schemaRegistry)
     .WithHttpHealthCheck(path: "/health", endpointName: "http");
 
-builder.AddProject<Projects.GridPulse_Billing>("billing")
+builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj")
     .WithReference(gridpulseDb)
     .WaitFor(gridpulseDb)
     .WithReference(kafka)
@@ -92,7 +93,7 @@ builder.AddProject<Projects.GridPulse_Billing>("billing")
     .WithEnvironment("Stripe__SecretKey", stripeSecretKey)
     .WithEnvironment("Stripe__WebhookSigningSecret", stripeWebhookSecret);
 
-var gridOperations = builder.AddProject<Projects.GridPulse_GridOperations>("grid-operations")
+var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperations/GridPulse.GridOperations.csproj")
     .WithReference(gridOperationsDb)
     .WaitFor(gridOperationsDb)
     .WithReference(kafka)
@@ -103,7 +104,7 @@ var gridOperations = builder.AddProject<Projects.GridPulse_GridOperations>("grid
     .WaitFor(accountCustomer)
     .WithHttpHealthCheck(path: "/health", endpointName: "http");
 
-var gridOperationsGateway = builder.AddProject<Projects.GridPulse_GridOperationsGateway>("grid-operations-gateway")
+var gridOperationsGateway = builder.AddDotnetProject("grid-operations-gateway", "../GridOperationsGateway/GridPulse.GridOperationsGateway.csproj")
     .WithReference(gridOperations)
     .WaitFor(gridOperations)
     .WithReference(identity)
@@ -116,7 +117,7 @@ var gridOperationsGateway = builder.AddProject<Projects.GridPulse_GridOperations
     .WithEnvironment("GridOperationsGateway__City", city)
     .WithEnvironment("GridOperationsGateway__ZipCode", zipCode);
 
-builder.AddProject<Projects.GridPulse_MeterSimulator>("meter-simulator")
+builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSimulator.csproj")
     .WithReference(kafka)
     .WaitFor(kafka)
     .WithReference(schemaRegistry.GetEndpoint("http"))
