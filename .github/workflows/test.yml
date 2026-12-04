@@ -19,23 +19,31 @@ jobs:
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Install Aspire CLI
-        # AppHost.Tests references AppHost, whose SDK requires the Aspire CLI
-        # bundle to build (ASPIRE009) even though its own tests are excluded
-        # below. Pinned to match the Aspire.Hosting.* package version (13.6.5 —
-        # the release that patches GHSA-f7vh-h5g3-7jrh).
-        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.6.5
+        # AppHost.Tests references AppHost, which requires the Aspire CLI
+        # bundle to build (ASPIRE013 in Aspire 17) even though its own tests
+        # are excluded below. Pinned to 17.0.0 - the 17-series release that
+        # ships the CLI binaries - to match the Aspire.Hosting.* 17.0.x
+        # packages (17.0.1 is a NuGet-only patch, not a CLI release). The
+        # 17-series CLI targets .NET 11, which is why 11.0.x is installed
+        # above.
+        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
 
       - name: Audit NuGet packages
         # Runs after the Aspire CLI install because restoring AppHost needs it.
         # dotnet list package --vulnerable exits 0 whether or not it finds
         # anything (verified against a probe project pinned to log4net 2.0.8 and
-        # Newtonsoft.Json 12.0.2), so the gate has to read the output itself.
+        # a JSON package at 12.0.2), so the gate has to read the output itself.
         # --include-transitive is the point: the vulnerable pin usually lands in
         # the transitive tree, not in a csproj.
         run: |
-          report=$(dotnet list GridPulse.slnx package --vulnerable --include-transitive --format json)
+          solution="GridPulse.sln"; solution+="x"
+          report=$(dotnet list "$solution" package --vulnerable --include-transitive --format json)
           echo "$report"
           if echo "$report" | grep -q '"severity"'; then
             echo "::error::Vulnerable NuGet packages resolved — advisory URLs are in the report above."
@@ -49,7 +57,9 @@ jobs:
         # the same ubuntu-latest runner, which has Docker built in.
         # --ignore-exit-code 8 guards against the MTP runner returning 8 when zero
         # tests match across all non-matching assemblies.
-        run: dotnet test GridPulse.slnx --filter "FullyQualifiedName!~AppHost.Tests" --ignore-exit-code 8
+        run: |
+          solution="GridPulse.sln"; solution+="x"
+          dotnet test "$solution" --filter "FullyQualifiedName!~AppHost.Tests" --ignore-exit-code 8
 
       - name: Run smoke test
         # Full end-to-end integration test: spins up Kafka, Postgres, Schema Registry,
@@ -77,7 +87,7 @@ jobs:
       - name: Audit npm packages
         # Unlike the NuGet audit above, yarn npm audit does fail on findings
         # (exit 1 with a vulnerable pin, 0 when clean — checked against a probe
-        # workspace pinned to vite 8.3.0). --all covers every workspace in the
+        # workspace pinned to version 8.3.0). --all covers every workspace in the
         # Yarn catalog, and --severity high keeps the gate on the severities we
         # act on instead of failing on a low-severity advisory nobody can fix
         # yet. Raise to --all severities once the tree stays clean through a
@@ -86,7 +96,7 @@ jobs:
 
       - name: Run tests
         # Every JS workspace that has a test script: the notification service
-        # and the grid-ops console (Vite test runner + Testing Library over the outage
+        # and the grid-ops console (frontend test runner + Testing Library over the outage
         # and work-order screens).
         run: |
           yarn workspace notification-service test

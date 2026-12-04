@@ -1,4 +1,4 @@
-<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -10,20 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.AppHost" Version="13.6.5" />
-    <PackageReference Include="Aspire.Hosting.Kafka" Version="13.6.5" />
-    <PackageReference Include="Aspire.Hosting.JavaScript" Version="13.6.5" />
-    <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="13.6.5" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\AccountCustomer\GridPulse.AccountCustomer.csproj" />
-    <ProjectReference Include="..\Billing\GridPulse.Billing.csproj" />
-    <ProjectReference Include="..\GridOperations\GridPulse.GridOperations.csproj" />
-    <ProjectReference Include="..\GridOperationsGateway\GridPulse.GridOperationsGateway.csproj" />
-    <ProjectReference Include="..\Identity\GridPulse.Identity.csproj" />
-    <ProjectReference Include="..\MeterSimulator\GridPulse.MeterSimulator.csproj" />
-    <ProjectReference Include="..\UsageAggregation\GridPulse.UsageAggregation.csproj" />
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting.Kafka" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting.JavaScript" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.1" />
   </ItemGroup>
 
 </Project>

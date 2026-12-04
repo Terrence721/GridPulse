@@ -22,11 +22,17 @@ jobs:
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Install Aspire CLI
-        # Pinned to match the Aspire.Hosting.* package version (13.6.5 — the
-        # release that patches GHSA-f7vh-h5g3-7jrh).
-        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.6.5
+        # Pinned to 17.0.0 — the 17-series release that ships the CLI
+        # binaries — to match the Aspire.Hosting.* 17.0.x packages (17.0.1
+        # is a NuGet-only patch, not a CLI release). The 17-series CLI
+        # targets .NET 11, which is why 11.0.x is installed above.
+        run: curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
 
       - name: Run CoreLoopSmokeTests
         run: dotnet test tests/AppHost.Tests

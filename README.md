@@ -141,7 +141,8 @@ Open [`GridPulse.code-workspace`](GridPulse.code-workspace) in VS Code for the c
 ### Prerequisites
 
 - .NET 10 SDK
-- [Aspire CLI](https://aspire.dev) **13.6.5** (`irm https://aspire.dev/install.ps1 | iex` on Windows, `curl -sSL https://aspire.dev/install.sh | bash` on Linux/macOS) — matches this repo's `Aspire.Hosting.*` NuGet package version. 13.6.5 is the release that patches [GHSA-f7vh-h5g3-7jrh](https://github.com/advisories/GHSA-f7vh-h5g3-7jrh); don't downgrade below it.
+- .NET 11 runtime (the Aspire 17 CLI targets .NET 11 — the .NET 11 SDK or runtime both work)
+- [Aspire CLI](https://aspire.dev) **17.0.0** (`irm https://aspire.dev/install.ps1 | iex` on Windows, `curl -sSL https://aspire.dev/install.sh | bash` on Linux/macOS) — matches this repo's `Aspire.Hosting.*` 17.0.x NuGet package version. (The CLI release is `17.0.0`; `17.0.1` is a NuGet-only patch, not a separate CLI release.)
 - Docker Desktop (for Postgres, Kafka, and the Confluent Schema Registry)
 - Node.js 20+ with [Corepack](https://nodejs.org/api/corepack.html) enabled (`corepack enable`) — resolves the pinned **Yarn 4.18.0** automatically for the Notification Service, added in Phase 3
 - [Stripe CLI](https://stripe.com/docs/stripe-cli) (optional, only for exercising the real payment flow locally) — `stripe listen --forward-to http://localhost:5102/webhooks/stripe` forwards real test-mode webhooks with no public tunnel needed; see `docs/architecture.md`'s Stripe entry for the full local-verification runbook
