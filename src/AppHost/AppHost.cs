@@ -1,19 +1,46 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
+using System.Reflection;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-var postgres = builder.AddPostgres("postgres")
-    .WithDataVolume();
+// DistributedApplicationTestingBuilder.CreateAsync<Projects.GridPulse_AppHost> compiles the
+// AppHost as a project reference and invokes this same entry point inside the test host's
+// own process, so the AppHost's launch-time choices have to tell the two modes apart.
+// Aspire 13.6.5 has no IsTestRunMode flag (ExecutionContext only distinguishes Run from
+// Publish), so the reliable signal is the process identity: a standalone AppHost starts
+// from this assembly's Main, while under AppHost.Tests the entry assembly is the test one.
+// This matters for more than tidiness - the cleanup sweep below matches processes by
+// "<repo path> in the command line", and the test host matches that exactly, so running it
+// under a test run kills the very process reporting the test result.
+var entryAssemblyName = Assembly.GetEntryAssembly()?.GetName().Name;
+var isStandaloneAppHost = entryAssemblyName == Assembly.GetExecutingAssembly().GetName().Name;
+
+Console.WriteLine($"[AppHost] entry assembly '{entryAssemblyName}' -> {(isStandaloneAppHost ? "standalone (volumes + cleanup sweep ON)" : "test host (volumes + sweep skipped)")}");
+
+// Data volumes are for developer runs: they keep tables and topic logs across restarts.
+// Under a test run they do the opposite of what's wanted - the smoke test's own consumer
+// group and the topics it reads carry whatever previous runs left behind, so an
+// AutoOffsetReset.Earliest consumer replays old invoices (and old-schema messages, which
+// the Avro deserializer throws on) instead of reading only the one this run produced.
+// Fresh containers with no volume are the clean slate a test needs.
+var postgres = builder.AddPostgres("postgres");
+if (isStandaloneAppHost)
+{
+    postgres = postgres.WithDataVolume();
+}
 
 var gridpulseDb = postgres.AddDatabase("gridpulsedb");
 var accountsDb = postgres.AddDatabase("accountsdb");
 var gridOperationsDb = postgres.AddDatabase("gridoperationsdb");
 
-var kafka = builder.AddKafka("kafka")
-    .WithDataVolume()
-    .WithKafkaUI();
+var kafka = builder.AddKafka("kafka");
+if (isStandaloneAppHost)
+{
+    kafka = kafka.WithDataVolume();
+}
+kafka = kafka.WithKafkaUI();
 
 var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-schema-registry", "8.3.1")
     .WithEnvironment("SCHEMA_REGISTRY_HOST_NAME", "schema-registry")
@@ -22,15 +49,15 @@ var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-sc
     .WithHttpHealthCheck("/subjects")
     .WaitFor(kafka);
 
-var streetName = builder.AddParameter("meter-simulator-street-name");
-var startingAddress = builder.AddParameter("meter-simulator-starting-address");
-var buildingsPerSide = builder.AddParameter("meter-simulator-buildings-per-side");
-var city = builder.AddParameter("meter-simulator-city");
-var zipCode = builder.AddParameter("meter-simulator-zip-code");
-var notificationWebhookUrl = builder.AddParameter("notification-webhook-url");
-var stripeSecretKey = builder.AddParameter("stripe-secret-key", secret: true);
-var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", secret: true);
-var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", secret: true);
+var streetName = builder.AddParameter("meter-simulator-street-name", () => "Sunset Boulevard");
+var startingAddress = builder.AddParameter("meter-simulator-starting-address", () => "100");
+var buildingsPerSide = builder.AddParameter("meter-simulator-buildings-per-side", () => "5");
+var city = builder.AddParameter("meter-simulator-city", () => "Anytown");
+var zipCode = builder.AddParameter("meter-simulator-zip-code", () => "12345");
+var notificationWebhookUrl = builder.AddParameter("notification-webhook-url", () => "http://localhost:9999/webhook");
+var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => "sk_test_gridpulse_placeholder", secret: true);
+var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => "whsec_gridpulse_placeholder", secret: true);
+var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => "smoke-test-client-secret", secret: true);
 
 var accountCustomer = builder.AddProject<Projects.GridPulse_AccountCustomer>("account-customer")
     .WithReference(accountsDb)
@@ -100,7 +127,12 @@ builder.AddProject<Projects.GridPulse_MeterSimulator>("meter-simulator")
     .WithEnvironment("MeterSimulator__StartingAddress", startingAddress)
     .WithEnvironment("MeterSimulator__BuildingsPerSide", buildingsPerSide)
     .WithEnvironment("MeterSimulator__City", city)
-    .WithEnvironment("MeterSimulator__ZipCode", zipCode);
+    .WithEnvironment("MeterSimulator__ZipCode", zipCode)
+    // Smoke-test mode (skip Census/account validation, stay idle) only applies when this
+    // AppHost is being driven by AppHost.Tests. A normal `dotnet run`/`aspire run` of the
+    // AppHost must still validate addresses and resolve real accounts, which is what the
+    // simulator is for outside a test run.
+    .WithEnvironment("MeterSimulator__SmokeTest", isStandaloneAppHost ? "false" : "true");
 
 builder.AddNodeApp("notification-service", "../notification-service", "src/index.ts")
     .WithYarn()
@@ -122,7 +154,7 @@ builder.AddViteApp("grid-ops-console", "../grid-ops-console")
 var appHostDirectory = builder.AppHostDirectory;
 var app = builder.Build();
 
-if (OperatingSystem.IsWindows())
+if (OperatingSystem.IsWindows() && isStandaloneAppHost)
 {
     var stopScriptPath = Path.GetFullPath(Path.Combine(appHostDirectory, "..", "..", "scripts", "stop-app.ps1"));
 

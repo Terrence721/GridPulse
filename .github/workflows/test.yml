@@ -43,14 +43,18 @@ jobs:
           fi
 
       - name: Run fast tests
-        # AppHost.Tests' CoreLoopSmokeTests spins up the full real stack
-        # (Kafka, Postgres, schema-registry) and takes several minutes — it
-        # runs on its own schedule in smoke-test.yml, not on every push/PR.
-        # --ignore-exit-code 8 is required because AppHost.Tests matches zero
-        # tests under this filter, which the new Microsoft.Testing.Platform
-        # runner otherwise reports as a failure even though every real test
-        # passed.
+        # AppHost.Tests contains only CoreLoopSmokeTests, which spins up the full
+        # real stack (Kafka, Postgres, schema-registry) and takes several minutes.
+        # It runs below on its own after the fast gate passes; both steps share
+        # the same ubuntu-latest runner, which has Docker built in.
+        # --ignore-exit-code 8 guards against the MTP runner returning 8 when zero
+        # tests match across all non-matching assemblies.
         run: dotnet test GridPulse.slnx --filter "FullyQualifiedName!~AppHost.Tests" --ignore-exit-code 8
+
+      - name: Run smoke test
+        # Full end-to-end integration test: spins up Kafka, Postgres, Schema Registry,
+        # and every service. Requires Docker (available on ubuntu-latest).
+        run: dotnet test tests/AppHost.Tests
 
   javascript-tests:
     name: JavaScript tests
