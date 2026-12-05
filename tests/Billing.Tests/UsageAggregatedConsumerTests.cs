@@ -174,6 +174,50 @@ public sealed class UsageAggregatedConsumerTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_EmptyPollIsSkipped_AndNextMessageStillBilled()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingInvoiceGeneratedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+        var periodStart = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+
+        // A ConsumeResult whose Message has no Value models an empty poll. Without the guard
+        // the consumer NREs on usage.AccountId outside any catch, faulting the whole
+        // BackgroundService. The guard skips it (logging) and the following good message is
+        // still billed - proving the loop survived the empty one.
+        var emptyResult = new ConsumeResult<string, UsageAggregated>
+        {
+            Message = new Message<string, UsageAggregated> { Key = "ACC-EMPTY" }
+        };
+
+        var consumer = new Mock<IConsumer<string, UsageAggregated>>();
+        consumer.Setup(c => c.Subscribe("usage.aggregated"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(emptyResult)
+            .Returns(Aggregated("ACC-1001", periodStart, periodStart.AddHours(1), 42.5))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<UsageAggregatedConsumer>();
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        // The empty message was skipped, not billed: only the good account reached the generator.
+        var invoice = Assert.Single(publisher.Published);
+        Assert.Equal("ACC-1001", invoice.AccountId);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping usage aggregated message with no payload");
+
+        // The empty poll neither faulted the service nor its surrounding catch block.
+        Assert.NotNull(service.ExecuteTask);
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_LogsAndKeepsPolling_OnConsumeException()
     {
         var databaseName = Guid.NewGuid().ToString();

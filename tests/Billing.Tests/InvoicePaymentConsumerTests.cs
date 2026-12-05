@@ -46,13 +46,21 @@ public sealed class InvoicePaymentConsumerTests
         string accountId,
         decimal amountDue,
         long dueDateUnixMs) =>
+        NewConsumeResult(invoiceId.ToString(), accountId, amountDue, dueDateUnixMs);
+
+    /// <summary>Raw-string variant for exercising the unparseable-InvoiceId path directly.</summary>
+    private static ConsumeResult<string, BillingInvoiceGenerated> NewConsumeResult(
+        string invoiceId,
+        string accountId,
+        decimal amountDue,
+        long dueDateUnixMs) =>
         new()
         {
             Message = new Message<string, BillingInvoiceGenerated>
             {
                 Value = new BillingInvoiceGenerated
                 {
-                    InvoiceId = invoiceId.ToString(),
+                    InvoiceId = invoiceId,
                     AccountId = accountId,
                     AmountDue = (double)amountDue,
                     DueDateUnixMilliseconds = dueDateUnixMs
@@ -178,6 +186,74 @@ public sealed class InvoicePaymentConsumerTests
 
         var updated = await db.Invoices.FindAsync([TestInvoiceId], CancellationToken.None);
         Assert.Null(updated!.StripeCheckoutSessionId);
+    }
+
+    [Fact]
+    public async Task PollAndProcessOne_UnparseableInvoiceId_LogsWarningAndContinues()
+    {
+        // A billing event whose InvoiceId is not a valid Guid must be skipped, not allowed to
+        // let a FormatException fault the whole BackgroundService.
+        await using var db = CreateDbContext();
+        SeedInvoice(db, TestInvoiceId, 10m);
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var logger = new CapturingLogger();
+
+        var scopeFactory = CreateScopeFactory(db);
+        var consumerMock = BuildConsumerMock();
+        consumerMock.Setup(c => c.Subscribe("billing.invoice.generated"));
+        consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(NewConsumeResult("not-a-guid", "ACC-1", 10m, now));
+
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, logger);
+
+        var result = await consumer.PollAndProcessOneAsync(CancellationToken.None);
+
+        Assert.True(result);
+
+        // The invoice is untouched: an unparseable InvoiceId is skipped, not initiated.
+        var unchanged = await db.Invoices.FindAsync([TestInvoiceId], CancellationToken.None);
+        Assert.NotNull(unchanged);
+        Assert.Null(unchanged!.StripeCheckoutSessionId);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("unparseable InvoiceId") &&
+            e.Message.Contains("not-a-guid"));
+    }
+
+    [Fact]
+    public async Task PollAndProcessOne_ScopeFactoryFailure_LogsWarningAndContinues()
+    {
+        // A transient DI / database failure while resolving the scoped InvoicePaymentInitiator
+        // must not crash the BackgroundService. The scope resolution is wrapped so the failure
+        // is logged and the poll loop keeps going.
+        await using var db = CreateDbContext();
+        SeedInvoice(db, TestInvoiceId, 10m);
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var logger = new CapturingLogger();
+
+        var throwingScopeFactory = new ThrowingScopeFactory();
+        var consumerMock = BuildConsumerMock();
+        consumerMock.Setup(c => c.Subscribe("billing.invoice.generated"));
+        consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(NewConsumeResult(TestInvoiceId, "ACC-1", 10m, now));
+
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, throwingScopeFactory, logger);
+
+        var result = await consumer.PollAndProcessOneAsync(CancellationToken.None);
+
+        Assert.True(result);
+
+        var unchanged = await db.Invoices.FindAsync([TestInvoiceId], CancellationToken.None);
+        Assert.NotNull(unchanged);
+        Assert.Null(unchanged!.StripeCheckoutSessionId);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("Failed to initiate Stripe payment for invoice") &&
+            e.Exception is InvalidOperationException);
     }
 
     [Fact]
@@ -379,6 +455,16 @@ public sealed class InvoicePaymentConsumerTests
     private sealed class FakeScopeFactory(IServiceProvider serviceProvider) : IServiceScopeFactory
     {
         public IServiceScope CreateScope() => new FakeScope(serviceProvider);
+    }
+
+    /// <summary>
+    /// Stand-in for a transient database/DI failure: CreateScope itself throws, which is
+    /// exactly the failure the consumer now wraps (scope resolution lives inside its try/catch).
+    /// </summary>
+    private sealed class ThrowingScopeFactory : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() =>
+            throw new InvalidOperationException("simulated transient scope-creation failure");
     }
 
     private sealed class FakeScope(IServiceProvider serviceProvider) : IServiceScope

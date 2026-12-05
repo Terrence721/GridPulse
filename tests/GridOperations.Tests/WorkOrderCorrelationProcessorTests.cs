@@ -184,6 +184,36 @@ public sealed class WorkOrderCorrelationProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_TwoNearbyDraftsTriggerCreateOutage_RemovesRedundantDraft()
+    {
+        var db = CreateContext();
+        var now = DateTimeOffset.UtcNow;
+        // Both drafts fall inside the 60s time window AND the ±10 address window,
+        // so NearbyDrafts has two entries and the redundant-removal loop actually runs.
+        var earlier = CreateDraft(streetName: "Elm St", streetNumber: 100, meterId: "MTR-100-Elm St", createdAt: now.AddSeconds(10));
+        var later = CreateDraft(streetName: "Elm St", streetNumber: 104, meterId: "MTR-104-Elm St", createdAt: now.AddSeconds(20));
+        db.WorkOrders.AddRange(earlier, later);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        var processor = CreateProcessor(db);
+        var anomaly = CreateAnomaly(meterId: "MTR-108-Elm St", streetName: "Elm St", streetNumber: 108, lastSeenAt: now);
+
+        await processor.ProcessAsync(anomaly, CancellationToken.None);
+
+        var outage = await db.Outages.SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(100, outage.StreetNumberRangeStart);
+        Assert.Equal(108, outage.StreetNumberRangeEnd);
+
+        // Exactly one WorkOrder survives - the earliest draft is kept and linked
+        // to the Outage; the redundant one is deleted.
+        var remaining = await db.WorkOrders.ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Single(remaining);
+        Assert.Equal(earlier.Id, remaining[0].Id);
+        Assert.Equal(outage.Id, remaining[0].OutageId);
+        Assert.DoesNotContain(later.Id, db.WorkOrders.Select(w => w.Id));
+    }
+
+    [Fact]
     public async Task ProcessAsync_NearbyOutageTriggersExtend_AbsorbsOrphanedDrafts()
     {
         var db = CreateContext();

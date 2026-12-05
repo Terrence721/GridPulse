@@ -186,6 +186,52 @@ public sealed class MeterReadingConsumerTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_EmptyPollIsSkipped_AndNextReadingStillProcessed()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+        var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+        var goodReadingId = Guid.NewGuid();
+
+        // A ConsumeResult whose Message has no Value models an empty poll. Without the guard
+        // the consumer NREs on raw.AccountId outside any catch, faulting the whole BackgroundService.
+        // The guard skips it (logging) and the following good reading is still processed - proving
+        // the loop survived the empty one.
+        var emptyResult = new ConsumeResult<string, MeterReadingRaw>
+        {
+            Message = new Message<string, MeterReadingRaw> { Key = "MTR-EMPTY" }
+        };
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(emptyResult)
+            .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        // The empty message was skipped, not processed: only the good reading reached the processor.
+        await using var dbContext = CreateContext(databaseName);
+        var processed = Assert.Single(dbContext.ProcessedReadings);
+        Assert.Equal(goodReadingId, processed.ReadingId);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping meter reading message with no payload");
+
+        // The empty poll neither faulted the service nor its surrounding catch block.
+        Assert.NotNull(service.ExecuteTask);
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SkipsReading_WithUnparseableReadingId_AndKeepsPolling()
     {
         var databaseName = Guid.NewGuid().ToString();

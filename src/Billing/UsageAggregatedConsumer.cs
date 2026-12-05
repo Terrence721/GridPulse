@@ -32,6 +32,15 @@ public sealed class UsageAggregatedConsumer(
 
             var usage = result.Message.Value;
 
+            if (usage is null)
+            {
+                // An empty poll returns a ConsumeResult with no Message (or a Message with no
+                // Value). Skipping it here keeps the loop alive instead of faulting the whole
+                // BackgroundService - and its catch block - over an empty message.
+                logger.LogWarning("Skipping usage aggregated message with no payload");
+                continue;
+            }
+
             using var scope = scopeFactory.CreateScope();
             var generator = scope.ServiceProvider.GetRequiredService<InvoiceGenerator>();
 
