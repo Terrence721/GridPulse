@@ -26,6 +26,7 @@
     "**/.yarn/**": true
   },
   "cSpell.words": [
+    "espi",
     "Transitioner",
     "Unparseable",
     "unmockable",

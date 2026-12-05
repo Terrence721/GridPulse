@@ -62,7 +62,12 @@ if (!app.Services.TryValidateStartupOptions<UsageAnomalyOptions>())
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<UsageAggregationDbContext>();
-    dbContext.Database.Migrate();
+    // Migrate() is relational-only; test hosts swap the provider to EF InMemory
+    // (no migrations), so guard on the provider before calling it.
+    if (dbContext.Database.IsRelational())
+    {
+        dbContext.Database.Migrate();
+    }
 }
 
 app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint", async (UsageAggregationDbContext db, HttpRequest request) =>
@@ -129,3 +134,7 @@ app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}/MeterReading/{me
 
 app.Run();
 return 0;
+
+// Required so WebApplicationFactory<Program> can host the app in tests: top-level statements
+// only generate an internal Program class, which the test project cannot reference without this.
+public partial class Program;
