@@ -32,6 +32,15 @@ public sealed class MeterReadingConsumer(
 
             var raw = result.Message.Value;
 
+            if (raw is null)
+            {
+                // A ConsumeResult with no Message (or a Message with no Value) carries nothing
+                // to process. Skipping it here keeps the loop alive instead of faulting the
+                // whole BackgroundService over an empty poll.
+                logger.LogWarning("Skipping meter reading message with no payload");
+                continue;
+            }
+
             if (string.IsNullOrEmpty(raw.AccountId))
             {
                 logger.LogWarning("Skipping meter reading {ReadingId} from {MeterId} with no AccountId", raw.ReadingId, raw.MeterId);

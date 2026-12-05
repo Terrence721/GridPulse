@@ -35,13 +35,21 @@ public class InvoicePaymentConsumer(
             return true;
         }
 
-        var invoiceId = Guid.Parse(result.Message.Value.InvoiceId);
-
-        using var scope = scopeFactory.CreateScope();
-        var initiator = scope.ServiceProvider.GetRequiredService<InvoicePaymentInitiator>();
+        if (!Guid.TryParse(result.Message.Value?.InvoiceId, out var invoiceId))
+        {
+            // A message with no payload or an unparseable InvoiceId cannot be initiated.
+            // Log and keep polling instead of letting a FormatException (or a null payload)
+            // fault the whole BackgroundService.
+            logger.LogWarning(
+                "Skipping billing invoice generated message with unparseable InvoiceId '{InvoiceId}'",
+                result.Message.Value?.InvoiceId);
+            return true;
+        }
 
         try
         {
+            using var scope = scopeFactory.CreateScope();
+            var initiator = scope.ServiceProvider.GetRequiredService<InvoicePaymentInitiator>();
             await initiator.InitiateAsync(invoiceId, ct);
         }
         catch (Exception ex)

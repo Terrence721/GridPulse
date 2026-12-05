@@ -14,10 +14,23 @@ public sealed class InvoicePaymentInitiatorTests
         return new BillingDbContext(options);
     }
 
-    private static InvoicePaymentInitiator CreateInitiator(BillingDbContext dbContext) =>
-        new(dbContext, new FakeStripeCheckoutSessionCreator(), NullLogger<InvoicePaymentInitiator>.Instance);
+    private static InvoicePaymentInitiator CreateInitiator(BillingDbContext dbContext, IStripeCheckoutSessionCreator? creator = null) =>
+        new(dbContext, creator ?? new FakeStripeCheckoutSessionCreator(), NullLogger<InvoicePaymentInitiator>.Instance);
 
-    private static Invoice SeedInvoice(BillingDbContext dbContext, string? existingSessionId = null)
+    // Records whether CreateAsync was called at all - the assertion under the minimum-amount
+    // tests is that the creator was never even reached, not just that the session id stayed null.
+    private sealed class RecordingCheckoutSessionCreator : IStripeCheckoutSessionCreator
+    {
+        public int Calls { get; private set; }
+
+        public Task<StripeCheckoutSession> CreateAsync(Invoice invoice, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new StripeCheckoutSession($"cs_rec_{invoice.Id}", $"https://checkout.stripe.com/pay/cs_rec_{invoice.Id}"));
+        }
+    }
+
+    private static Invoice SeedInvoice(BillingDbContext dbContext, string? existingSessionId = null, decimal amountDue = 1.6m)
     {
         var invoice = new Invoice
         {
@@ -26,7 +39,7 @@ public sealed class InvoicePaymentInitiatorTests
             PeriodStart = DateTimeOffset.UtcNow.AddHours(-1),
             PeriodEnd = DateTimeOffset.UtcNow,
             TotalKwh = 10,
-            AmountDue = 1.6m,
+            AmountDue = amountDue,
             RatePlanType = "Flat",
             GeneratedAt = DateTimeOffset.UtcNow,
             DueDate = DateTimeOffset.UtcNow.AddDays(30),
@@ -70,5 +83,38 @@ public sealed class InvoicePaymentInitiatorTests
         var initiator = CreateInitiator(dbContext);
 
         await initiator.InitiateAsync(Guid.NewGuid(), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task InitiateAsync_AmountBelowStripeMinimum_SkipsSessionCreation()
+    {
+        await using var dbContext = CreateDbContext();
+        var invoice = SeedInvoice(dbContext, amountDue: 0.49m);
+        var creator = new RecordingCheckoutSessionCreator();
+        var initiator = CreateInitiator(dbContext, creator);
+
+        await initiator.InitiateAsync(invoice.Id, TestContext.Current.CancellationToken);
+
+        // Stripe rejects checkout sessions under $0.50, so the initiator refuses to even
+        // attempt one - the session id stays null and the creator was never reached.
+        var updated = await dbContext.Invoices.FindAsync([invoice.Id], TestContext.Current.CancellationToken);
+        Assert.Null(updated!.StripeCheckoutSessionId);
+        Assert.Equal(0, creator.Calls);
+    }
+
+    [Fact]
+    public async Task InitiateAsync_AmountExactlyAtMinimum_CreatesSession()
+    {
+        await using var dbContext = CreateDbContext();
+        var invoice = SeedInvoice(dbContext, amountDue: 0.50m);
+        var creator = new RecordingCheckoutSessionCreator();
+        var initiator = CreateInitiator(dbContext, creator);
+
+        await initiator.InitiateAsync(invoice.Id, TestContext.Current.CancellationToken);
+
+        // 0.50 is the floor, not below it: the guard is a strict less-than.
+        var updated = await dbContext.Invoices.FindAsync([invoice.Id], TestContext.Current.CancellationToken);
+        Assert.Equal($"cs_rec_{invoice.Id}", updated!.StripeCheckoutSessionId);
+        Assert.Equal(1, creator.Calls);
     }
 }

@@ -36,6 +36,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         ("ConnectionStrings__kafka", "localhost:9092"),
         ("GridOperationsGateway__City", "Detroit"),
         ("GridOperationsGateway__ZipCode", "48201"),
+        ("GridOperationsGateway__AllowedCorsOrigins__0", "http://localhost:5173"),
         ("ASPNET" + "CORE_ENVIRONMENT", "Testing")
     ];
 
