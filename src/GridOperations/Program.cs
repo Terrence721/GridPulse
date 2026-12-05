@@ -56,7 +56,12 @@ if (!app.Services.TryValidateStartupOptions<GridOperationsOptions>())
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<GridOperationsDbContext>();
-    dbContext.Database.Migrate();
+    // Migrate() is relational-only; test hosts swap the provider to EF InMemory
+    // (no migrations), so guard on the provider before calling it.
+    if (dbContext.Database.IsRelational())
+    {
+        dbContext.Database.Migrate();
+    }
 }
 
 app.MapPost("/work-orders", async (CreateWorkOrderRequest request, GridOperationsDbContext db, CancellationToken cancellationToken) =>
@@ -112,3 +117,7 @@ app.MapGet("/outages/{id:guid}", async (Guid id, GridOperationsDbContext db, Can
 
 app.Run();
 return 0;
+
+// Required so WebApplicationFactory<Program> can host the app in tests: top-level statements
+// only generate an internal Program class, which the test project cannot reference without this.
+public partial class Program;

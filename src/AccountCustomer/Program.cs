@@ -20,7 +20,12 @@ if (!app.Services.TryValidateStartupOptions<AccountSeedOptions>())
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<AccountCustomerDbContext>();
-    dbContext.Database.Migrate();
+    // Migrate() is relational-only; test hosts swap the provider to EF InMemory
+    // (no migrations), so guard on the provider before calling it.
+    if (dbContext.Database.IsRelational())
+    {
+        dbContext.Database.Migrate();
+    }
 
     var seeder = scope.ServiceProvider.GetRequiredService<AccountSeeder>();
     await seeder.SeedAsync(CancellationToken.None);
@@ -101,3 +106,7 @@ app.MapDelete("/meters/{meterId}", async (string meterId, AccountCustomerDbConte
 
 app.Run();
 return 0;
+
+// Required so WebApplicationFactory<Program> can host the app in tests: top-level statements
+// only generate an internal Program class, which the test project cannot reference without this.
+public partial class Program;

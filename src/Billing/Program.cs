@@ -92,7 +92,12 @@ if (!app.Services.TryValidateStartupOptions<StripeOptions>())
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
-    dbContext.Database.Migrate();
+    // Migrate() is relational-only; test hosts swap the provider to EF InMemory
+    // (no migrations), so guard on the provider before calling it.
+    if (dbContext.Database.IsRelational())
+    {
+        dbContext.Database.Migrate();
+    }
 }
 
 app.MapPost("/webhooks/stripe", async (HttpRequest request, StripeWebhookHandler handler, CancellationToken cancellationToken) =>
