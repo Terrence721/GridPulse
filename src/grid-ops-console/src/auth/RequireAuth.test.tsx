@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import RequireAuth from './RequireAuth'
 
 const signinRedirect = vi.fn()
@@ -37,7 +37,7 @@ describe('RequireAuth', () => {
     expect(screen.getByText('Redirecting to login...')).toBeInTheDocument()
   })
 
-  it('renders outlet and log-out button for authenticated users', () => {
+  it('renders outlet and logs out when Log out button is clicked', () => {
     mockUseAuth.mockReturnValue({
       isLoading: false,
       isAuthenticated: true,
@@ -49,10 +49,29 @@ describe('RequireAuth', () => {
     render(<RequireAuth />)
 
     expect(screen.getByText('Test User')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /log out/i })).toBeInTheDocument()
+    expect(screen.getByText('Outlet content')).toBeInTheDocument()
     expect(screen.getByText('Work Orders')).toBeInTheDocument()
     expect(screen.getByText('Outages')).toBeInTheDocument()
     expect(screen.queryByText('Redirecting to login...')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /log out/i }))
+    expect(signoutRedirect).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides Work Orders link for non-dispatcher users and falls back to sub when name is absent', () => {
+    mockUseAuth.mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+      user: { profile: { sub: 'user-42', role: 'customer' } },
+      error: null,
+      signoutRedirect,
+    })
+
+    render(<RequireAuth />)
+
+    expect(screen.getByText('user-42')).toBeInTheDocument()
+    expect(screen.queryByText('Work Orders')).not.toBeInTheDocument()
+    expect(screen.getByText('Outages')).toBeInTheDocument()
   })
 
   it('shows an error banner when auth.error is set', () => {

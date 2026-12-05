@@ -36,14 +36,15 @@ describe('OutagesList', () => {
     expect(screen.getByText(/failed to load outages/i)).toBeInTheDocument()
   })
 
-  it('renders outages table', () => {
+  it('renders outages table with headers and detected timestamp', () => {
+    const detectedAt = '2024-01-01T00:00:00Z'
     const mockOutages = [
       {
         id: '1',
         streetName: 'Main St',
         streetNumberRangeStart: 100,
         streetNumberRangeEnd: 200,
-        detectedAt: '2024-01-01T00:00:00Z',
+        detectedAt,
         status: 'Suspected',
       },
     ]
@@ -55,7 +56,22 @@ describe('OutagesList', () => {
     })
 
     render(<OutagesList />)
+    expect(screen.getByText('Status')).toBeInTheDocument()
+    expect(screen.getByText('Location')).toBeInTheDocument()
+    expect(screen.getByText('Detected')).toBeInTheDocument()
     expect(screen.getByText('Suspected')).toBeInTheDocument()
     expect(screen.getByText('100–200 Main St')).toBeInTheDocument()
+    expect(screen.getByText(new Date(detectedAt).toLocaleString())).toBeInTheDocument()
+  })
+
+  it('renders an empty table when outages is empty', () => {
+    ;(useGetOutagesQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: [],
+      isLoading: false,
+      error: null,
+    })
+
+    const { container } = render(<OutagesList />)
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(0)
   })
 })
