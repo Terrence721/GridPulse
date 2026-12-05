@@ -8,5 +8,9 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     globals: true,
+    coverage: {
+      include: ['src/**/*'],
+      exclude: ['src/test-setup.ts', 'src/vite-env.d.ts', '**/*.test.*', '**/*.d.ts'],
+    },
   },
 })
