@@ -37,10 +37,24 @@ describe("loadConfig", () => {
     });
   });
 
-  it("throws naming the missing environment variable", () => {
+  it.each([
+    "ConnectionStrings__kafka",
+    "services__schema-registry__http__0",
+    "services__account-customer__http__0"
+  ])("throws naming the missing environment variable (%s)", (missingKey) => {
+    process.env["ConnectionStrings__kafka"] = "broker1:9092";
     process.env["services__schema-registry__http__0"] = "http://schema-registry";
     process.env["services__account-customer__http__0"] = "http://account-customer";
+    delete process.env[missingKey];
 
-    expect(() => loadConfig()).toThrow("Missing required environment variable: ConnectionStrings__kafka");
+    expect(() => loadConfig()).toThrow(`Missing required environment variable: ${missingKey}`);
+  });
+
+  it("throws when a required environment variable is empty string", () => {
+    process.env["ConnectionStrings__kafka"] = "broker1:9092";
+    process.env["services__schema-registry__http__0"] = "";
+    process.env["services__account-customer__http__0"] = "http://account-customer";
+
+    expect(() => loadConfig()).toThrow("Missing required environment variable: services__schema-registry__http__0");
   });
 });

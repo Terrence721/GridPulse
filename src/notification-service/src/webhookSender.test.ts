@@ -33,4 +33,12 @@ describe("sendInvoiceNotification", () => {
       "Webhook POST to 'http://localhost:9999/webhook' returned 500"
     );
   });
+
+  it("propagates network errors from fetch", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("network timeout")));
+
+    await expect(sendInvoiceNotification("http://localhost:9999/webhook", notification)).rejects.toThrow(
+      "network timeout"
+    );
+  });
 });

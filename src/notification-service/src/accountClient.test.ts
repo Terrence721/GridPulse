@@ -36,4 +36,21 @@ describe("getAccountWebhookUrl", () => {
       "Account/Customer Service returned 404 for account 'ACC-404'"
     );
   });
+
+  it("propagates network errors from fetch", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("ECONNREFUSED")));
+
+    await expect(getAccountWebhookUrl("http://account-customer", "ACC-1")).rejects.toThrow("ECONNREFUSED");
+  });
+
+  it("propagates invalid JSON parse errors", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      }
+    })));
+
+    await expect(getAccountWebhookUrl("http://account-customer", "ACC-1")).rejects.toThrow("Unexpected token");
+  });
 });
