@@ -23,9 +23,25 @@ public sealed class CoreLoopSmokeTests
         await using var app = await appHost.BuildAsync(cancellationToken);
         await app.StartAsync(cancellationToken);
 
-        await app.ResourceNotifications.WaitForResourceHealthyAsync("account-customer", cancellationToken);
-        await app.ResourceNotifications.WaitForResourceHealthyAsync("usage-aggregation", cancellationToken);
-        await app.ResourceNotifications.WaitForResourceHealthyAsync("billing", cancellationToken);
+        // Every service in the graph is attached a health check in the AppHost, so waiting on
+        // all of them (in dependency order) also makes the smoke test assert the whole
+        // distributed app's liveness contract - not just the three Kafka-dependent services.
+        // postgres and kafka deliberately have no health check in the AppHost, so a healthy
+        // state is never reported for them; their readiness is already enforced by the
+        // .WaitFor(...) graph, and a wait on them would just time out.
+        foreach (var resource in new[]
+        {
+            "schema-registry",
+            "account-customer",
+            "identity",
+            "usage-aggregation",
+            "billing",
+            "grid-operations",
+            "grid-operations-gateway"
+        })
+        {
+            await app.ResourceNotifications.WaitForResourceHealthyAsync(resource, cancellationToken);
+        }
 
         using var accountCustomerClient = app.CreateHttpClient("account-customer");
 
