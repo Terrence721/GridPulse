@@ -6,6 +6,7 @@ public sealed class MeterSimulatorOptions
 {
     public const string SectionName = "MeterSimulator";
 
+    [Range(1, int.MaxValue, ErrorMessage = "IntervalSeconds must be a positive number of seconds.")]
     public int IntervalSeconds { get; set; } = 5;
 
     [Required(AllowEmptyStrings = false, ErrorMessage = "StreetName must be set by the field engineer for this deployment.")]
