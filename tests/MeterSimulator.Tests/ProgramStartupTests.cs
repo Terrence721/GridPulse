@@ -87,7 +87,11 @@ public sealed class ProgramStartupTests
         config["HTTPS_PROXY"] = "http://127.0.0.1:1";
         config["HTTP_PROXY"] = "http://127.0.0.1:1";
 
-        var result = await Launch(config);
+        // AddServiceDefaults puts AddStandardResilienceHandler on every client, so this failure is
+        // retried with jittered backoff before HttpRequestException reaches Program.cs - measured at
+        // ~17-19s, against the 60s other tests get. The wider bound is headroom for CI jitter, not a
+        // longer expectation: the app still exits on its own, well inside this.
+        var result = await Launch(config, timeoutMs: 120_000);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("Could not verify", result.StandardError);
