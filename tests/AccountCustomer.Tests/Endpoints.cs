@@ -88,6 +88,11 @@ public sealed class AccountCustomerTestWebApplicationFactory : WebApplicationFac
     }
 }
 
+// [Collection] serializes this class against the other host-building class in the
+// assembly (StartupSeedOptionsValidationTests): both build into the same fixed-name
+// InMemory database and each build re-runs the startup seeder, so parallel builds would
+// race on the seeder's primary keys.
+[Collection("AccountCustomerHosts")]
 public class AccountCustomerEndpointsTests : IClassFixture<AccountCustomerTestWebApplicationFactory>
 {
     private readonly AccountCustomerTestWebApplicationFactory _factory;
@@ -283,5 +288,53 @@ public class AccountCustomerEndpointsTests : IClassFixture<AccountCustomerTestWe
 
         var getResponse = await client.GetAsync("/meters/MTR-TEST-5", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, getResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Put_Account_UnknownId_ReturnsNotFound()
+    {
+        var client = _factory.CreateClient();
+
+        var response = await client.PutAsJsonAsync(
+            $"/accounts/{Guid.NewGuid()}",
+            new CreateAccountRequest("https://example.com/webhook"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_Account_UnknownId_ReturnsNotFound()
+    {
+        var client = _factory.CreateClient();
+
+        var response = await client.DeleteAsync($"/accounts/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Post_Meter_DuplicateMeterId_IsRejectedWithoutCorruptingTheExistingRow()
+    {
+        var client = _factory.CreateClient();
+        var account = await (await client.PostAsJsonAsync("/accounts",
+            new CreateAccountRequest("https://example.com/webhook"), TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<Account>(TestContext.Current.CancellationToken);
+
+        // The startup seeder already registered MTR-100-Test St, so registering it again under
+        // this new account violates PK_Meters. The endpoint has no DbUpdateException handler,
+        // and the TestServer host propagates the unhandled exception to the caller instead of
+        // answering a 500, so the collision surfaces as the InMemory provider's
+        // duplicate-key ArgumentException here.
+        var duplicateRequest = new RegisterMeterRequest("MTR-100-Test St", account!.Id, "Test St", 100);
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => client.PostAsJsonAsync("/meters", duplicateRequest, TestContext.Current.CancellationToken));
+
+        // The rejected insert left the seeder's row untouched: MTR-100-Test St still belongs
+        // to the seeder's account, not to this one (the real PK constraint itself is proven
+        // relationally in AccountCustomerRelationalConstraintTests).
+        var response = await client.GetAsync("/meters/MTR-100-Test St", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var meter = await response.Content.ReadFromJsonAsync<Meter>(TestContext.Current.CancellationToken);
+        Assert.NotNull(meter);
+        Assert.NotEqual(account.Id, meter!.AccountId);
     }
 }
