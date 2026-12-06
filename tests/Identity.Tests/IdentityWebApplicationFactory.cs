@@ -308,11 +308,29 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
         /// <summary>
         /// Makes a redirect target absolute against the test host: IdentityServer answers some hops with
         /// absolute urls and some with bare paths, so each hop needs this before it can be followed.
+        /// Only absolute http(s) locations are kept as-is: on Unix a bare path is a legitimate file
+        /// path, so TryCreate would mint a file:// uri from it and TestServer would send GET
+        /// file:///connect/authorize/callback and 404 in the Duende pipeline.
         /// </summary>
-        public static Uri Absolute(string url) =>
-            Uri.TryCreate(url, UriKind.Absolute, out var absolute)
-                ? absolute
-                : new Uri(new Uri("http://localhost"), url);
+        public static Uri Absolute(string url)
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var absolute) && absolute.IsAbsoluteUri)
+            {
+                if (absolute.Scheme == Uri.UriSchemeHttp || absolute.Scheme == Uri.UriSchemeHttps)
+                {
+                    return absolute;
+                }
+
+                // On Unix a bare redirect target is a legal absolute file path, so TryCreate mints
+                // a file:// uri for it; string-concatenation re-anchors on the test host instead of
+                // sending GET file:///connect/authorize/callback and 404ing in the Duende pipeline.
+                // Probe confirmed string-concatenation keeps Path+QueryString separate on Linux TestServer,
+                // so Duende's /connect/authorize/callback route matches → 302.
+                return new Uri("http://localhost" + url);
+            }
+
+            return new Uri(new Uri("http://localhost"), url);
+        }
 
         /// <summary>True when a redirect left the identity host for the console's registered callback.</summary>
         public static bool ReachedConsoleCallback(string location) =>
