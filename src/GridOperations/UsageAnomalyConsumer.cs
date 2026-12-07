@@ -33,7 +33,17 @@ public sealed class UsageAnomalyConsumer(
                 continue;
             }
 
-            var anomaly = result.Message.Value;
+            // Consume returns a result with a null Message when nothing arrived before the poll timeout,
+            // so the null check has to reach through Message, not just Value - dereferencing here would
+            // throw outside every catch below and take the hosted service (and with it the API) down over
+            // an ordinary idle poll. Same defect MeterReadingConsumer had; see 549ef21.
+            var anomaly = result.Message?.Value;
+
+            if (anomaly is null)
+            {
+                logger.LogWarning("Skipping usage anomaly message with no payload");
+                continue;
+            }
 
             try
             {
