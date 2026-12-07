@@ -150,8 +150,14 @@ public sealed class MeterReadingConsumerTests
         Assert.Empty(logger.Entries);
     }
 
-    [Fact]
-    public async Task ExecuteAsync_SkipsReading_WithEmptyAccountId_AndKeepsPolling()
+    // AccountId is declared non-nullable on the record, yet the schema gives it a "" default - which is
+    // exactly how a writer on an older schema gets away without the field, and how a future
+    // ["null","string"] union would deliver nothing. string.IsNullOrEmpty is the guard that covers both
+    // shapes, so both are pinned: "" from the default, null from a union or a hand-built message.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task ExecuteAsync_SkipsReading_WithMissingAccountId_AndKeepsPolling(string? accountId)
     {
         var databaseName = Guid.NewGuid().ToString();
         var publisher = new RecordingUsageAggregatedPublisher();
@@ -165,7 +171,7 @@ public sealed class MeterReadingConsumerTests
         var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
         consumer.Setup(c => c.Subscribe("meter.readings.raw"));
         consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
-            .Returns(Reading("MTR-100-Elm St", "", timestamp, 2.5, skippedReadingId.ToString()))
+            .Returns(Reading("MTR-100-Elm St", accountId!, timestamp, 2.5, skippedReadingId.ToString()))
             .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
             .Throws(new OperationCanceledException());
 
@@ -185,8 +191,16 @@ public sealed class MeterReadingConsumerTests
             e.Message == $"Skipping meter reading {skippedReadingId} from MTR-100-Elm St with no AccountId");
     }
 
-    [Fact]
-    public async Task ExecuteAsync_EmptyPollIsSkipped_AndNextReadingStillProcessed()
+    // An idle topic is the normal case for a poll loop, and Confluent's Consume signals it two ways: a
+    // result whose Message is null outright (what a real empty poll returns - ConsumeResult.Message is null
+    // by default) and a Message that carries a key but no Value. Both arrive outside the try/catch that
+    // guards Consume, so reading .Value straight off Message is a NullReferenceException no catch sees -
+    // which faults the BackgroundService and, under the default StopHost behavior, ends meter-reading
+    // processing for the life of the process. The following good reading is the proof the loop survived.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_EmptyPollIsSkipped_AndNextReadingStillProcessed(bool messageIsNull)
     {
         var databaseName = Guid.NewGuid().ToString();
         var publisher = new RecordingUsageAggregatedPublisher();
@@ -194,14 +208,12 @@ public sealed class MeterReadingConsumerTests
         var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
         var goodReadingId = Guid.NewGuid();
 
-        // A ConsumeResult whose Message has no Value models an empty poll. Without the guard
-        // the consumer NREs on raw.AccountId outside any catch, faulting the whole BackgroundService.
-        // The guard skips it (logging) and the following good reading is still processed - proving
-        // the loop survived the empty one.
-        var emptyResult = new ConsumeResult<string, MeterReadingRaw>
-        {
-            Message = new Message<string, MeterReadingRaw> { Key = "MTR-EMPTY" }
-        };
+        var emptyResult = messageIsNull
+            ? new ConsumeResult<string, MeterReadingRaw>()
+            : new ConsumeResult<string, MeterReadingRaw>
+            {
+                Message = new Message<string, MeterReadingRaw> { Key = "MTR-EMPTY" }
+            };
 
         var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
         consumer.Setup(c => c.Subscribe("meter.readings.raw"));
@@ -231,8 +243,14 @@ public sealed class MeterReadingConsumerTests
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
 
-    [Fact]
-    public async Task ExecuteAsync_SkipsReading_WithUnparseableReadingId_AndKeepsPolling()
+    // Guid.TryParse rejects all three shapes: garbage, "" and a null ReadingId. The first two are what a
+    // loose producer really sends (the schema has no pattern on the field), and the null is what a hand-built
+    // record or a future ["null","string"] union would deliver - the one TryParse guard covers it either way.
+    [Theory]
+    [InlineData("not-a-guid")]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task ExecuteAsync_SkipsReading_WithUnparseableReadingId_AndKeepsPolling(string? readingId)
     {
         var databaseName = Guid.NewGuid().ToString();
         var publisher = new RecordingUsageAggregatedPublisher();
@@ -243,7 +261,7 @@ public sealed class MeterReadingConsumerTests
         var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
         consumer.Setup(c => c.Subscribe("meter.readings.raw"));
         consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
-            .Returns(Reading("MTR-100-Elm St", "ACC-1", timestamp, 2.5, "not-a-guid"))
+            .Returns(Reading("MTR-100-Elm St", "ACC-1", timestamp, 2.5, readingId!))
             .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
             .Throws(new OperationCanceledException());
 
@@ -259,9 +277,13 @@ public sealed class MeterReadingConsumerTests
         Assert.Equal(goodReadingId, processed.ReadingId);
         Assert.Empty(dbContext.HourlyUsages.Where(u => u.TotalKwh == 2.5));
 
+        // The structured-log formatter renders a null placeholder as "(null)" while an empty string stays
+        // empty, so the expected line follows the formatter, not C# interpolation - this is literally what
+        // an operator sees when a producer sends the field missing.
+        var displayedReadingId = readingId ?? "(null)";
         Assert.Contains(logger.Entries, e =>
             e.Level == LogLevel.Warning &&
-            e.Message == "Skipping meter reading from MTR-100-Elm St with invalid ReadingId 'not-a-guid'");
+            e.Message == $"Skipping meter reading from MTR-100-Elm St with invalid ReadingId '{displayedReadingId}'");
     }
 
     [Fact]
@@ -355,6 +377,61 @@ public sealed class MeterReadingConsumerTests
 
         // The recovery claim in MeterReadingConsumer's catch block, asserted directly:
         // ExecuteAsync did not fault, so the host would have kept consuming.
+        Assert.NotNull(service.ExecuteTask);
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
+    // The catch around the poll has an OperationCanceledException arm that breaks the loop, and a separate
+    // catch (Exception) arm around the processing. ReadingProcessor forwards stoppingToken and SaveChanges
+    // can throw OCE on its own - so an OCE arriving from the processing side must land in the general arm,
+    // not be mistaken for shutdown, or one cancelled unit of work would silently end meter-reading
+    // processing for the life of the process. stoppingToken itself is never cancelled here, which is what
+    // makes the next reading's publish the proof that the loop is still polling.
+    [Fact]
+    public async Task ExecuteAsync_ProcessorThrowsOperationCanceled_LogsIt_AndKeepsPolling()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var timestamp = new DateTimeOffset(2026, 12, 4, 14, 37, 0, TimeSpan.Zero);
+        var cancelledReadingId = Guid.NewGuid();
+        var goodReadingId = Guid.NewGuid();
+
+        var scopeAttempts = 0;
+        var provider = BuildProvider(databaseName, publisher, () =>
+        {
+            if (++scopeAttempts == 1)
+            {
+                throw new OperationCanceledException("simulated cancellation inside reading processing");
+            }
+
+            return CreateContext(databaseName);
+        });
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(Reading("MTR-100-Elm St", "ACC-1", timestamp, 2.5, cancelledReadingId.ToString()))
+            .Returns(Reading("MTR-200-Elm St", "ACC-1", timestamp, 1.75, goodReadingId.ToString()))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartAsync(cts.Token);
+        await WaitForAsync(publisher.FirstPublish, service);
+
+        await using var dbContext = CreateContext(databaseName);
+        var processed = Assert.Single(dbContext.ProcessedReadings);
+        Assert.Equal(goodReadingId, processed.ReadingId);
+
+        // Logged as a processing failure, which is the general arm's message - the loop-terminating
+        // OCE arm logs nothing at all.
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == $"Failed to process meter reading {cancelledReadingId} from MTR-100-Elm St" &&
+            e.Exception is OperationCanceledException);
+
         Assert.NotNull(service.ExecuteTask);
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
