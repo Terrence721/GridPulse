@@ -20,6 +20,10 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
+    <!-- Sqlite, for the relational-constraint tests: the InMemory provider ignores the
+         unique composite index on Invoices entirely, so BillingDbContextTests needs a real
+         provider to show the index is enforced. Same version as the other test projects. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
     <PackageReference Include="Moq" Version="4.21.0" />
   </ItemGroup>
 
