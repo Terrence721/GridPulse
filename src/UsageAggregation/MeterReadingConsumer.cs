@@ -30,7 +30,10 @@ public sealed class MeterReadingConsumer(
                 continue;
             }
 
-            var raw = result.Message.Value;
+            // Consume returns a result with a null Message when there is nothing to read, so the
+            // null check has to reach through Message, not just Value - dereferencing here would throw
+            // outside both catch blocks below and fault this service over an ordinary empty poll.
+            var raw = result.Message?.Value;
 
             if (raw is null)
             {
