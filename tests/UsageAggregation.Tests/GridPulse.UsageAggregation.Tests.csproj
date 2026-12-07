@@ -20,6 +20,9 @@
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
+    <!-- The (AccountId, PeriodStart) unique index and the ProcessedReadings primary key are invisible
+         to the InMemory provider, so a real relational provider is the only way to show they hold. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
   </ItemGroup>
 
   <ItemGroup>

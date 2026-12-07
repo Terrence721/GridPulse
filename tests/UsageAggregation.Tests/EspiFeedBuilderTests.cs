@@ -158,4 +158,62 @@ public sealed class EspiFeedBuilderTests
         var timePeriodStart = feed.Root!.Descendants(EspiNamespace + "timePeriod").Single().Element(EspiNamespace + "start")!.Value;
         Assert.Equal("1789232400", timePeriodStart);
     }
+
+    // Every ESPI response is handed out through ToXmlString, so this is the one place the wire format is
+    // decided. XDocument.ToString() emits the element tree with no declaration at all, and an XmlWriter
+    // would have declared utf-16 for the StringWriter it was given - the hand-written prefix is what puts
+    // an encoding on the wire that matches the bytes a client actually reads.
+    [Fact]
+    public void ToXmlString_DeclaresUtf8Once_AndLeavesTheDocumentItselfUntouched()
+    {
+        var feed = EspiFeedBuilder.BuildUsagePointFeed(BaseUrl, "ACC-1", GeneratedAt);
+
+        var xml = EspiFeedBuilder.ToXmlString(feed);
+
+        var newline = xml.IndexOf('\n');
+        Assert.Equal("""<?xml version="1.0" encoding="utf-8"?>""", xml[..newline]);
+        Assert.DoesNotContain("<?xml", xml[(newline + 1)..]);
+
+        // The document is passed through verbatim - re-serializing it here would silently change
+        // indentation or namespace prefixes without failing any of the tree assertions.
+        Assert.Equal(feed.ToString(), xml[(newline + 1)..]);
+
+        // And what comes back out is the same tree, so the declaration is not just cosmetic text glued on
+        // front of something unparseable.
+        var parsed = XDocument.Parse(xml);
+        Assert.Equal(feed.Root!.Name, parsed.Root!.Name);
+        Assert.Equal(feed.Root!.Elements(AtomNamespace + "entry").Single().Element(AtomNamespace + "id")!.Value,
+            parsed.Root!.Elements(AtomNamespace + "entry").Single().Element(AtomNamespace + "id")!.Value);
+    }
+
+    // An account with no hourly rows yet still gets a well-formed IntervalBlock: the interval element is
+    // present with zeroed duration and start rather than being dropped, and no phantom reading appears. A
+    // client that reads interval.duration unconditionally gets 0 instead of a missing node.
+    [Fact]
+    public void BuildIntervalBlockFeed_NoReadings_KeepsTheIntervalElementWithZeroDurationAndStart()
+    {
+        var feed = EspiFeedBuilder.BuildIntervalBlockFeed(BaseUrl, "ACC-1", [], GeneratedAt);
+
+        var block = feed.Root!.Descendants(EspiNamespace + "IntervalBlock").Single();
+        var interval = block.Element(EspiNamespace + "interval")!;
+
+        Assert.Equal("0", interval.Element(EspiNamespace + "duration")!.Value);
+        Assert.Equal("0", interval.Element(EspiNamespace + "start")!.Value);
+        Assert.Empty(block.Elements(EspiNamespace + "IntervalReading"));
+    }
+
+    // The empty case is reachable through the endpoint - the service answers 200 with an empty collection
+    // rather than 404 when it has processed nothing, so the builder has to produce a feed, not fail. The
+    // feed keeps its own identity and self link; only the entries are missing.
+    [Fact]
+    public void BuildUsagePointCollectionFeed_NoAccounts_StillAFeedWithIdentityAndSelfLinkAndNoEntries()
+    {
+        var feed = EspiFeedBuilder.BuildUsagePointCollectionFeed(BaseUrl, [], GeneratedAt);
+
+        Assert.Empty(feed.Root!.Elements(AtomNamespace + "entry"));
+        Assert.Equal("urn:gridpulse:usage-point-collection", feed.Root!.Element(AtomNamespace + "id")!.Value);
+
+        var selfLink = feed.Root!.Elements(AtomNamespace + "link").Single(l => l.Attribute("rel")!.Value == "self");
+        Assert.Equal($"{BaseUrl}{RoutePrefix}/UsagePoint", selfLink.Attribute("href")!.Value);
+    }
 }

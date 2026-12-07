@@ -1,4 +1,5 @@
 using System.Net;
+using System.Xml.Linq;
 using GridPulse.UsageAggregation;
 using GridPulse.UsageAggregation.Espi;
 using Microsoft.AspNetCore.Hosting;
@@ -102,6 +103,42 @@ public sealed class UsageAggregationTestWebApplicationFactory : WebApplicationFa
             TotalKwh = 4.5
         });
         db.SaveChanges();
+    }
+
+    public sealed record SeededWindow(string AccountId, DateTimeOffset Anchor);
+
+    // Seeds a run of consecutive hourly rows under a fresh account id, so a test can assert the exact
+    // set of readings IntervalBlock returns: nothing else in the shared database shares that account,
+    // and the account's rows are the only ones the route's `AccountId ==` filter can pick up.
+    //
+    // The anchor comes back normalized to offset zero and whole seconds. The published-min/max bounds
+    // reach the query as DateTimeOffset.FromUnixTimeSeconds(...), which has offset zero, and EF's
+    // InMemory provider compares DateTimeOffset by offset as well as by instant - a row kept at the
+    // machine's local offset would fall on the far side of a boundary for reasons that have nothing to
+    // do with the filter. Whole seconds likewise: ToUnixTimeSeconds truncates, so a sub-second anchor
+    // would make the boundary a hair off from the row it is meant to touch.
+    public SeededWindow SeedHourlyUsageWindow(double[] kwhValues, string? accountId = null)
+    {
+        accountId ??= $"espi-window-{Guid.NewGuid():N}";
+        var anchor = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<UsageAggregationDbContext>();
+        for (var i = 0; i < kwhValues.Length; i++)
+        {
+            var periodStart = anchor.AddHours(i);
+            db.HourlyUsages.Add(new HourlyUsage
+            {
+                Id = Guid.NewGuid(),
+                AccountId = accountId,
+                PeriodStart = periodStart,
+                PeriodEnd = periodStart.AddHours(1),
+                TotalKwh = kwhValues[i]
+            });
+        }
+        db.SaveChanges();
+
+        return new SeededWindow(accountId, anchor);
     }
 }
 
@@ -245,5 +282,132 @@ public class UsageAggregationEndpointsTests : IClassFixture<UsageAggregationTest
         // 4.5 kWh row appears as the 4500 watt-hour value.
         Assert.Contains("4500", xml);
         Assert.Contains("IntervalReading", xml);
+    }
+
+    // The three nested resources sit behind the same two guards - the meter reading id has to be the
+    // one constant this service publishes, and the account has to be one the service has seen. Both
+    // answer 404 rather than an empty feed, and the order matters for nothing here because either
+    // guard alone is enough to reject the request.
+    [Theory]
+    [InlineData("ReadingType")]
+    [InlineData("IntervalBlock")]
+    public async Task Get_MeterReadingSubResource_UnknownMeterReadingId_ReturnsNotFound(string subResource)
+    {
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync(
+            $"{EspiConstants.RoutePrefix}/UsagePoint/{UsageAggregationTestWebApplicationFactory.SeededAccountId}/MeterReading/not-the-meter-reading/{subResource}",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("UsagePoint/{accountId}")]
+    [InlineData("UsagePoint/{accountId}/MeterReading")]
+    [InlineData("UsagePoint/{accountId}/MeterReading/1/ReadingType")]
+    [InlineData("UsagePoint/{accountId}/MeterReading/1/IntervalBlock")]
+    public async Task Get_AccountScopedResource_UnknownAccount_ReturnsNotFound(string route)
+    {
+        var client = _factory.CreateClient();
+        var unknownAccountId = $"never-seeded-{Guid.NewGuid():N}";
+
+        var response = await client.GetAsync(
+            $"{EspiConstants.RoutePrefix}/{route.Replace("{accountId}", unknownAccountId)}",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // published-min is a >= and published-max is a <=, ANDed onto the account filter, and each one is
+    // optional - a client may send either or neither. Three consecutive hourly rows make every bound's
+    // edge visible: the watt-hour values say exactly which hours survived, and the interval element has
+    // to follow the filtered set rather than the whole series, because that span is how a client knows
+    // what it was handed. An empty interval reports start 0 / duration 0 (the same shape the builder
+    // produces for an account with no readings at all), which the last two cases pin.
+    [Theory]
+    [InlineData(0, 2, "1100,2200,3300", 0, 10800)] // window spans the whole seeded run
+    [InlineData(1, null, "2200,3300", 1, 7200)] // min only: the earliest hour is cut
+    [InlineData(null, 1, "1100,2200", 0, 7200)] // max only: the latest hour is cut
+    [InlineData(1, 1, "2200", 1, 3600)] // min == max keeps the row sitting exactly on both bounds
+    [InlineData(0, 0, "1100", 0, 3600)]
+    [InlineData(2, 2, "3300", 2, 3600)]
+    [InlineData(5, null, "", null, 0)] // min beyond every seeded row: nothing in range
+    [InlineData(1, 0, "", null, 0)] // inverted window: the bounds are ANDed, so nothing matches
+    public async Task Get_IntervalBlock_PublishedBounds_AreInclusiveOptionalAndCombined(
+        int? publishedMinHours,
+        int? publishedMaxHours,
+        string expectedWattHours,
+        int? expectedIntervalStartHours,
+        long expectedIntervalDurationSeconds)
+    {
+        var expectedValues = expectedWattHours.Length == 0
+            ? new List<long>()
+            : expectedWattHours.Split(',').Select(long.Parse).ToList();
+        var window = _factory.SeedHourlyUsageWindow([1.1, 2.2, 3.3]);
+
+        var query = "";
+        if (publishedMinHours is not null)
+        {
+            query += $"published-min={window.Anchor.AddHours(publishedMinHours.Value).ToUnixTimeSeconds()}";
+        }
+        if (publishedMaxHours is not null)
+        {
+            query += (query.Length > 0 ? "&" : "") + $"published-max={window.Anchor.AddHours(publishedMaxHours.Value).ToUnixTimeSeconds()}";
+        }
+
+        var client = _factory.CreateClient();
+        var response = await client.GetAsync(
+            $"{EspiConstants.RoutePrefix}/UsagePoint/{window.AccountId}/MeterReading/{EspiConstants.MeterReadingId}/IntervalBlock{(query.Length > 0 ? "?" + query : "")}",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var xml = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var doc = XDocument.Parse(xml);
+        var block = doc.Descendants(EspiConstants.EspiNamespace + "IntervalBlock").Single();
+
+        var values = block.Elements(EspiConstants.EspiNamespace + "IntervalReading")
+            .Select(r => long.Parse(r.Element(EspiConstants.EspiNamespace + "value")!.Value))
+            .ToList();
+        Assert.Equal(expectedValues, values);
+
+        var interval = block.Element(EspiConstants.EspiNamespace + "interval")!;
+        Assert.Equal(
+            expectedIntervalStartHours is null
+                ? "0"
+                : window.Anchor.AddHours(expectedIntervalStartHours.Value).ToUnixTimeSeconds().ToString(),
+            interval.Element(EspiConstants.EspiNamespace + "start")!.Value);
+        Assert.Equal(expectedIntervalDurationSeconds.ToString(),
+            interval.Element(EspiConstants.EspiNamespace + "duration")!.Value);
+    }
+
+    // The collection route's `AccountId != ""` is not decoration: HourlyUsage.AccountId defaults to
+    // string.Empty, and ReadingProcessor only ever writes a non-empty one because MeterReadingConsumer
+    // refuses the reading first - so the guard is what stands between a stray row and a feed that lists
+    // an account with no name. Seeding one empty-account row and confirming it really is in the store is
+    // what makes "the entry is absent" a claim about the filter rather than about the data.
+    [Fact]
+    public async Task Get_UsagePointCollection_DropsTheEntryForAnAccountlessRow()
+    {
+        var namedAccountId = $"espi-named-{Guid.NewGuid():N}";
+        var named = _factory.SeedHourlyUsageWindow([3.5], accountId: namedAccountId);
+        _factory.SeedHourlyUsageWindow([2.75], accountId: "");
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<UsageAggregationDbContext>();
+            Assert.True(db.HourlyUsages.Any(u => u.AccountId == ""));
+        }
+
+        var client = _factory.CreateClient();
+        var response = await client.GetAsync($"{EspiConstants.RoutePrefix}/UsagePoint", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var xml = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var ids = XDocument.Parse(xml).Root!
+            .Elements(EspiConstants.AtomNamespace + "entry")
+            .Select(e => e.Element(EspiConstants.AtomNamespace + "id")!.Value)
+            .ToList();
+
+        Assert.Contains($"urn:gridpulse:usage-point:{named.AccountId}", ids);
+        Assert.DoesNotContain("urn:gridpulse:usage-point:", ids);
     }
 }
