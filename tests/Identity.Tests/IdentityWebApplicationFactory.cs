@@ -1,8 +1,12 @@
 using System.Net;
 using System.Text;
+using Duende.IdentityServer.Models;
+using Duende.IdentityServer.Stores;
+using GridPulse.Identity;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.EventLog;
@@ -38,6 +42,60 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
 
     /// <summary>Scopes the console client is configured to ask for.</summary>
     public const string ConsoleScopes = "openid profile roles grid-ops-api";
+
+    /// <summary>Test client that requires consent, used to drive the Consent page over HTTP.</summary>
+    public const string ConsentWebClientId = "consent-test-web";
+
+    /// <summary>The same but with a non-http(s) redirect uri, exercising the native-client branch.</summary>
+    public const string ConsentNativeClientId = "consent-test-native";
+
+    /// <summary>Native scheme redirect uri the native consent client is configured with.</summary>
+    public const string NativeRedirectUri = "gridpulse-test://callback";
+
+    /// <summary>
+    /// A consent-test client: authorization code + PKCE, consent required, can remember.
+    ///
+    /// RequireClientSecret = false for the same reason Config.cs sets it on grid-ops-console: GrantTypes.Code
+    /// defaults it to true, and these are public browser clients that redeem through the same PKCE-only
+    /// RedeemAsync the console tests use. Left at the default, /connect/token answers that redemption
+    /// "Invalid client secret" with 400 before the code is ever checked.
+    /// </summary>
+    public static Client ConsentClient(string clientId, string redirectUri, string clientName) =>
+        new()
+        {
+            ClientId = clientId,
+            ClientName = clientName,
+            AllowedGrantTypes = GrantTypes.Code,
+            RequirePkce = true,
+            RequireClientSecret = false,
+            RequireConsent = true,
+            AllowRememberConsent = true,
+            RedirectUris = { redirectUri },
+            AllowedScopes = { "openid", "profile", "roles", "grid-ops-api" },
+            AccessTokenLifetime = 3600,
+        };
+
+    /// <summary>
+    /// /connect/authorize for the consent-test clients: the PKCE challenge comes from the shared
+    /// CodeVerifier, so the redeem step can keep using RedeemAsync's defaults.
+    /// </summary>
+    public static string ConsentAuthorizeUrl(
+        string clientId,
+        string redirectUri,
+        string scope = ConsoleScopes,
+        string state = "test-state",
+        string nonce = "test-nonce")
+    {
+        var url = "/connect/authorize?client_id=" + clientId
+            + "&response_type=code"
+            + "&redirect_uri=" + Uri.EscapeDataString(redirectUri)
+            + "&scope=" + Uri.EscapeDataString(scope)
+            + "&state=" + state
+            + "&nonce=" + nonce
+            + "&code_challenge=" + CodeVerifierChallenge
+            + "&code_challenge_method=S256";
+        return url;
+    }
 
     static IdentityWebApplicationFactory()
     {
@@ -76,6 +134,17 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
             {
                 services.Remove(descriptor);
             }
+
+            // Register the consent-test clients last: Duende resolves a single IClientStore, and the
+            // last registration wins.
+            services.AddSingleton<IClientStore>(provider =>
+            {
+                var configuration = provider.GetRequiredService<IConfiguration>();
+                var configuredClients = new List<Client>(Config.Clients(configuration));
+                configuredClients.Add(ConsentClient(ConsentWebClientId, ConsoleRedirectUri, "Consent Test Web"));
+                configuredClients.Add(ConsentClient(ConsentNativeClientId, NativeRedirectUri, "Consent Test Native"));
+                return new UnionClientStore(configuredClients);
+            });
         });
     }
 
@@ -244,7 +313,9 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
                     return null;
                 }
 
-                var tag = html[tagStart..tagEnd];
+                // The '>' belongs to the tag: dropping it hides an attribute that sits last, e.g. the
+                // value of a disabled consent checkbox.
+                var tag = html[tagStart..(tagEnd + 1)];
                 if (tag.Contains("name=\"" + name + "\"", StringComparison.OrdinalIgnoreCase))
                 {
                     var marker = attributeName + "=\"";
@@ -282,7 +353,9 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
                     return values;
                 }
 
-                var tag = html[tagStart..tagEnd];
+                // Attribute() locates the end of the tag itself, so the slice it is handed has to keep
+                // its closing '>' - a truncated tag makes it report no value at all.
+                var tag = html[tagStart..(tagEnd + 1)];
                 if (tag.Contains("name=\"" + name + "\"", StringComparison.OrdinalIgnoreCase))
                 {
                     values.Add(Attribute(tag, name, "value") ?? "(no value)");
@@ -535,5 +608,25 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
                 _ => [value.ToString()],
             };
         }
+    }
+
+    /// <summary>
+    /// Serves the clients Config.cs configures plus the consent-test clients, so no other test class
+    /// that talks to /connect/authorize for the real console id sees the extra entries.
+    /// </summary>
+    private sealed class UnionClientStore : IClientStore
+    {
+        private readonly IReadOnlyList<Client> _clients;
+
+        public UnionClientStore(IReadOnlyList<Client> clients)
+        {
+            _clients = clients;
+        }
+
+        public Task<Client?> FindClientByIdAsync(string clientId) =>
+            Task.FromResult(_clients.FirstOrDefault(c => c.ClientId == clientId));
+
+        public Task<Client?> FindClientByPostLogoutRedirectUriAsync(string postLogoutRedirectUri) =>
+            Task.FromResult(_clients.FirstOrDefault(c => c.PostLogoutRedirectUris.Contains(postLogoutRedirectUri)));
     }
 }
