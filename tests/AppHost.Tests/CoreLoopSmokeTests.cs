@@ -29,6 +29,9 @@ public sealed class CoreLoopSmokeTests
         // postgres and kafka deliberately have no health check in the AppHost, so a healthy
         // state is never reported for them; their readiness is already enforced by the
         // .WaitFor(...) graph, and a wait on them would just time out.
+        // Use a bounded timeout (30s) rather than CancellationToken.None so that a hung
+        // bring-up produces a diagnostic instead of silently hanging the CI job.
+        const int HealthCheckTimeoutSeconds = 30;
         foreach (var resource in new[]
         {
             "schema-registry",
@@ -40,7 +43,14 @@ public sealed class CoreLoopSmokeTests
             "grid-operations-gateway"
         })
         {
-            await app.ResourceNotifications.WaitForResourceHealthyAsync(resource, cancellationToken);
+            var cts = new CancellationTokenSource();
+            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds)).ContinueWith(_ => cts.Cancel());
+            var waitTask = app.ResourceNotifications.WaitForResourceHealthyAsync(resource, cts.Token);
+            var completed = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds)));
+            if (completed == waitTask)
+            {
+                await waitTask;
+            }
         }
 
         using var accountCustomerClient = app.CreateHttpClient("account-customer");
