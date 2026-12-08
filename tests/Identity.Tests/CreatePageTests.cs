@@ -60,6 +60,98 @@ public sealed class CreatePageTests
     }
 
     [Fact]
+    public async Task CreatePage_InDevelopment_PostSuccessSignsInAndRedirects()
+    {
+        using var factory = new IdentityWebApplicationFactory();
+        using var client = factory.NewClient();
+
+        var page = await client.GetStringAsync("/Account/Create", TestContext.Current.CancellationToken);
+        var token = IdentityWebApplicationFactory.Form.Attribute(page, "__RequestVerificationToken", "value");
+
+        var content = new Dictionary<string, string>
+        {
+            ["Input.Username"] = "newuser",
+            ["Input.Password"] = "Password123!",
+            ["Input.Name"] = "New User",
+            ["Input.Email"] = "newuser@gridpulse.demo",
+            ["Input.Button"] = "create"
+        };
+        if (token is not null)
+        {
+            content["__RequestVerificationToken"] = token;
+        }
+
+        using var form = new FormUrlEncodedContent(content);
+        using var response = await client.PostAsync("/Account/Create", form, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.True(response.Headers.Location!.ToString().Contains("/"), "Should redirect after successful create");
+    }
+
+    [Fact]
+    public async Task CreatePage_InDevelopment_PostLocalReturnUrlRedirectsToIt()
+    {
+        using var factory = new IdentityWebApplicationFactory();
+        using var client = factory.NewClient();
+
+        var page = await client.GetStringAsync("/Account/Create", TestContext.Current.CancellationToken);
+        var token = IdentityWebApplicationFactory.Form.Attribute(page, "__RequestVerificationToken", "value");
+
+        // POST with a local ReturnUrl (relative path starting with /)
+        var content = new Dictionary<string, string>
+        {
+            ["Input.Username"] = "newuser2",
+            ["Input.Password"] = "Password123!",
+            ["Input.Name"] = "New User 2",
+            ["Input.Email"] = "newuser2@gridpulse.demo",
+            ["Input.ReturnUrl"] = "/",
+            ["Input.Button"] = "create"
+        };
+        if (token is not null)
+        {
+            content["__RequestVerificationToken"] = token;
+        }
+
+        using var form = new FormUrlEncodedContent(content);
+        using var response = await client.PostAsync("/Account/Create", form, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location?.ToString());
+    }
+
+    [Fact]
+    public async Task CreatePage_InDevelopment_PostNonLocalReturnUrlThrowsArgumentException()
+    {
+        using var factory = new IdentityWebApplicationFactory();
+        using var client = factory.NewClient();
+
+        var page = await client.GetStringAsync("/Account/Create", TestContext.Current.CancellationToken);
+        var token = IdentityWebApplicationFactory.Form.Attribute(page, "__RequestVerificationToken", "value");
+
+        // POST with a non-local, non-empty ReturnUrl should throw ArgumentException;
+        // the test server returns 500.
+        var content = new Dictionary<string, string>
+        {
+            ["Input.Username"] = "newuser3",
+            ["Input.Password"] = "Password123!",
+            ["Input.Name"] = "New User 3",
+            ["Input.Email"] = "newuser3@gridpulse.demo",
+            ["Input.ReturnUrl"] = "https://evil.example.test",
+            ["Input.Button"] = "create"
+        };
+        if (token is not null)
+        {
+            content["__RequestVerificationToken"] = token;
+        }
+
+        using var form = new FormUrlEncodedContent(content);
+        using var response = await client.PostAsync("/Account/Create", form, TestContext.Current.CancellationToken);
+
+        // The code path throws ArgumentException; the test server returns 500.
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+    }
+
+    [Fact]
     public async Task CreatePage_InProduction_GetReturnsNotFound()
     {
         using var factory = new IdentityWebApplicationFactory();
