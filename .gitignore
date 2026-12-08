@@ -57,3 +57,6 @@ cspell.json
 
 ## Backups
 backups/
+
+## Scratch: diagnostic run logs and throwaway probes, never part of the build
+.scratch/
