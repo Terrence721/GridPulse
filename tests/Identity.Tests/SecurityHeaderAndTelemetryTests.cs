@@ -19,7 +19,7 @@ namespace GridPulse.Identity.Tests;
 public sealed class SecurityHeaderAndTelemetryTests
 {
     private const string Csp =
-        "default-src 'self'; object-src 'none'; frame-ancestors 'none'; sandbox allow-forms allow-same-origin allow-scripts; base-uri 'self';";
+        "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self';";
 
     [Fact]
     public async Task ErrorPage_RenderedAnonymously_CarriesAllFiveSecurityHeaders()
