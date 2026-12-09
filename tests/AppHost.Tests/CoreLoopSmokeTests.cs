@@ -43,10 +43,8 @@ public sealed class CoreLoopSmokeTests
             "grid-operations-gateway"
         })
         {
-            var cts = new CancellationTokenSource();
-            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds)).ContinueWith(_ => cts.Cancel());
-            var waitTask = app.ResourceNotifications.WaitForResourceHealthyAsync(resource, cts.Token);
-            var completed = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds)));
+            var waitTask = app.ResourceNotifications.WaitForResourceHealthyAsync(resource, cancellationToken);
+            var completed = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds), cancellationToken));
             if (completed == waitTask)
             {
                 await waitTask;
@@ -103,7 +101,15 @@ public sealed class CoreLoopSmokeTests
             // a chance to run even if the immediate produce fails.
             Console.Error.WriteLine($"[SMOKE] ProduceAsync failed: {ex.Error.Reason}");
         }
-        producer.Flush(cancellationToken);
+        // Bounded: TestContext.Current.CancellationToken is not cancelled during a normal
+        // run, so an unreachable broker would make this flush run until librdkafka's
+        // delivery.timeout.ms. Race it against 60s so a pathological broker stalls this
+        // test for at most a minute instead of eating the CI step's 60-minute timeout.
+        var flushTask = Task.Run(() => producer.Flush(cancellationToken), cancellationToken);
+        if (await Task.WhenAny(flushTask, Task.Delay(TimeSpan.FromSeconds(60), cancellationToken)) != flushTask)
+        {
+            Console.Error.WriteLine("[SMOKE] producer.Flush did not finish within 60s; abandoning it.");
+        }
 
         using var consumer = new ConsumerBuilder<string, BillingInvoiceGenerated>(new ConsumerConfig
         {
