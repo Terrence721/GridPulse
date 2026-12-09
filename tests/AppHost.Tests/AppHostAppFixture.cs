@@ -144,7 +144,7 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
         })
         {
             await WaitForWithinAsync(
-                _app.ResourceNotifications.WaitForResourceAsync(resource, new[] { "Ready" }, CancellationToken.None),
+                _app.ResourceNotifications.WaitForResourceAsync(resource, ["Ready"], CancellationToken.None),
                 ReadyTimeoutSeconds,
                 $"resource '{resource}' to reach 'Ready'");
         }
@@ -196,11 +196,8 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_accountCustomerClient is not null)
-        {
-            _accountCustomerClient.Dispose();
-            _accountCustomerClient = null;
-        }
+        _accountCustomerClient?.Dispose();
+        _accountCustomerClient = null;
 
         if (_app is null)
         {

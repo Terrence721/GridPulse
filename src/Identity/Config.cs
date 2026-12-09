@@ -6,16 +6,14 @@ namespace GridPulse.Identity;
 public static class Config
 {
     public static IEnumerable<IdentityResource> IdentityResources =>
-        new IdentityResource[]
-        {
-            new IdentityResources.OpenId(),
-            new IdentityResources.Profile(),
-            new("roles", "Dispatcher/Admin role", new[] { "role" }),
-        };
+    [
+        new IdentityResources.OpenId(),
+        new IdentityResources.Profile(),
+        new("roles", "Dispatcher/Admin role", ["role"]),
+    ];
 
     public static IEnumerable<ApiScope> ApiScopes =>
-        new ApiScope[]
-        {
+        [
             new("grid-ops-api", "Grid Operations Console API")
             {
                 // Access-token claims are governed by the ApiScope/ApiResource's own
@@ -26,7 +24,7 @@ public static class Config
                 // nothing to match and rejected every dispatcher request with 403.
                 UserClaims = { "role" }
             },
-        };
+        ];
 
     // Without an explicit ApiResource, Duende falls back to a single
     // static "{issuer}/resources" audience claim on every token
@@ -35,17 +33,15 @@ public static class Config
     // expects the audience to literally be "grid-ops-api", so this
     // resource has to exist for that check to ever pass.
     public static IEnumerable<ApiResource> ApiResources =>
-        new ApiResource[]
-        {
+        [
             new("grid-ops-api", "Grid Operations Console API")
             {
                 Scopes = { "grid-ops-api" }
             }
-        };
+        ];
 
     public static IEnumerable<Client> Clients(IConfiguration configuration) =>
-        new Client[]
-        {
+        [
             // The Grid Operations console SPA - Authorization Code + PKCE, no
             // secret since a browser app can't keep one confidential.
             new()
@@ -79,5 +75,5 @@ public static class Config
 
                 AllowedScopes = { "grid-ops-api" },
             },
-        };
+        ];
 }

@@ -97,7 +97,7 @@ public sealed class AccountCustomerRelationalConstraintTests
 
         // The meters are not tracked on the delete path, so the database's ON DELETE
         // CASCADE - not EF's client-side deletion - is what removes them.
-        var reloaded = await dbContext.Accounts.FindAsync(new object[] { account.Id }, TestContext.Current.CancellationToken);
+        var reloaded = await dbContext.Accounts.FindAsync([account.Id], TestContext.Current.CancellationToken);
         Assert.NotNull(reloaded);
         dbContext.Accounts.Remove(reloaded!);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);

@@ -12,9 +12,9 @@ public static class WorkOrderHazardTypes
     public const string AnimalContact = "AnimalContact";
     public const string SuspectedOutage = "SuspectedOutage";
 
-    public static readonly IReadOnlyCollection<string> All = new[]
-    {
+    public static readonly IReadOnlyCollection<string> All =
+    [
         DownedWire, BlownTransformer, BrokenPole, VegetationContact,
         EquipmentFailure, VehicleAccident, WeatherDamage, AnimalContact, SuspectedOutage
-    };
+    ];
 }

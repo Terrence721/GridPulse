@@ -106,7 +106,7 @@ public sealed class SecurityHeaderAndTelemetryTests
         Assert.All(own, m => Assert.Equal("denied", TagOf(m.Tags, Telemetry.Metrics.Tags.Consent)));
         Assert.All(own, m => Assert.Null(TagOf(m.Tags, Telemetry.Metrics.Tags.Remember)));
         Assert.Equal(
-            new[] { "profile", "roles" },
+            ["profile", "roles"],
             own.Select(ScopeOf).OrderBy(s => s, StringComparer.Ordinal));
     }
 
@@ -127,7 +127,7 @@ public sealed class SecurityHeaderAndTelemetryTests
         const string clientId = "telemetry-test-login-logout";
 
         using var listener = NewListener(
-            new[] { Telemetry.Metrics.Counters.UserLogin, Telemetry.Metrics.Counters.UserLogout },
+            [ Telemetry.Metrics.Counters.UserLogin, Telemetry.Metrics.Counters.UserLogout ],
             out var measurements);
 
         Telemetry.Metrics.UserLogin(clientId, idp: "local");
@@ -193,7 +193,7 @@ public sealed class SecurityHeaderAndTelemetryTests
     /// never invoked, which is the trap this helper exists to avoid.
     /// </summary>
     private static MeterListener NewListener(string instrumentName, out List<Measurement> measurements) =>
-        NewListener(new[] { instrumentName }, out measurements);
+        NewListener([instrumentName], out measurements);
 
     private static MeterListener NewListener(IEnumerable<string> instrumentNames, out List<Measurement> measurements)
     {
