@@ -41,8 +41,16 @@ if (isStandaloneAppHost)
 {
     kafka = kafka.WithDataVolume();
 }
-kafka = kafka.WithKafkaUI()
-    .WithEnvironment("KAFKA_ADVERTISED_LISTENERS", $"PLAINTEXT://{kafka.Resource.InternalEndpoint.Property(EndpointProperty.HostAndPort)}");
+// Do NOT override KAFKA_ADVERTISED_LISTENERS. Aspire 17's AddKafka default
+// already advertises a host-aware listener set for run mode:
+//   PLAINTEXT://localhost:29092,PLAINTEXT_HOST://localhost:{mappedPort},PLAINTEXT_INTERNAL://{kafka.dev.internal}:9093
+// The PLAINTEXT_HOST entry is what the DCP-injected "kafka" connection string
+// (host-mapped port) resolves to, so host-side .NET consumers/producers and
+// Aspire's own KafkaHealthCheck can reach the broker. An earlier override
+// (commit 4e9e3e5) collapsed this to PLAINTEXT://kafka.dev.internal:9093,
+// which is only a Docker-network alias under DCP 17 and is unreachable from
+// the host, parking kafka and every downstream resource.
+kafka = kafka.WithKafkaUI();
 
 var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-schema-registry", "8.3.1")
     .WithEnvironment("SCHEMA_REGISTRY_HOST_NAME", "schema-registry")
