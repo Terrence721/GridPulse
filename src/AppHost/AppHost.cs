@@ -41,7 +41,8 @@ if (isStandaloneAppHost)
 {
     kafka = kafka.WithDataVolume();
 }
-kafka = kafka.WithKafkaUI();
+kafka = kafka.WithKafkaUI()
+    .WithEnvironment("KAFKA_ADVERTISED_LISTENERS", $"PLAINTEXT://{kafka.Resource.InternalEndpoint.Property(EndpointProperty.HostAndPort)}");
 
 var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-schema-registry", "8.3.1")
     .WithEnvironment("SCHEMA_REGISTRY_HOST_NAME", "schema-registry")

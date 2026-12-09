@@ -66,6 +66,9 @@ jobs:
         # SSL_CERT_DIR points the OpenSSL trust checks (test host, DCP, and
         # the spawned .NET services) at both the system CA store and the
         # trusted dev certificate from the step above.
+        # timeout-minutes ensures a hung bring-up produces a visible timeout
+        # rather than an indefinite CI job hang.
+        timeout-minutes: 60
         env:
           SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
         run: dotnet test tests/AppHost.Tests

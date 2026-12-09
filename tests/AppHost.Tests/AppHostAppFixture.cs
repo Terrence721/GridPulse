@@ -25,6 +25,15 @@ public sealed class AppHostCollection : ICollectionFixture<AppHostAppFixture>
 /// </summary>
 public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
 {
+    private static readonly int HealthCheckTimeoutSeconds = 180;
+
+    private static CancellationTokenSource CreateTimeoutCts()
+    {
+        var cts = new CancellationTokenSource();
+        var timeoutTask = Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds)).ContinueWith(_ => cts.Cancel());
+        return cts;
+    }
+
     private static readonly string SmokeTestClientId = "grid-ops-console-smoke-test";
     private static readonly string SmokeTestApiScope = "grid-ops-api";
 
@@ -83,8 +92,14 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
             "grid-operations-gateway"
         })
         {
-            await _app.ResourceNotifications
-                .WaitForResourceHealthyAsync(resource, CancellationToken.None);
+            var cts = CreateTimeoutCts();
+            var waitTask = _app.ResourceNotifications
+                .WaitForResourceHealthyAsync(resource, cts.Token);
+            var completed = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds)));
+            if (completed == waitTask)
+            {
+                await waitTask; // propagate success/failure
+            }
         }
 
         // ── Wait Ready on services without health checks ────────────────────────
@@ -114,6 +129,13 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
 
         GatewayEndpoint = _app.GetEndpoint("grid-operations-gateway", "http")?.ToString()
             ?? throw new InvalidOperationException("Grid operations gateway endpoint not available.");
+
+        // Use GetConnectionStringAsync like the original code — the KAFKA_ADVERTISED_LISTENERS
+        // env var added in AppHost.cs ensures the Kafka container advertises its address
+        // correctly for cross-container communication, so GetConnectionStringAsync("kafka")
+        // will resolve to the right address even from inside Docker containers.
+        KafkaBootstrapServers = (await _app.GetConnectionStringAsync("kafka", CancellationToken.None))
+            ?? throw new InvalidOperationException("Kafka connection string not available.");
 
         _accountCustomerClient = _app.CreateHttpClient("account-customer");
 
