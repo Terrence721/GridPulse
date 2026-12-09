@@ -138,11 +138,13 @@ builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSi
     .WithEnvironment("MeterSimulator__BuildingsPerSide", buildingsPerSide)
     .WithEnvironment("MeterSimulator__City", city)
     .WithEnvironment("MeterSimulator__ZipCode", zipCode)
-    // Smoke-test mode (skip Census/account validation, stay idle) only applies when this
-    // AppHost is being driven by AppHost.Tests. A normal `dotnet run`/`aspire run` of the
-    // AppHost must still validate addresses and resolve real accounts, which is what the
-    // simulator is for outside a test run.
-    .WithEnvironment("MeterSimulator__SmokeTest", isStandaloneAppHost ? "false" : "true");
+    // Smoke-test mode skips the Census-geocoder/account validation and the simulator stays
+    // idle. Under AppHost.Tests it is always on. For a standalone run the address params
+    // above are placeholders ("100 Sunset Boulevard, Anytown, MI 12345"), which the real
+    // Census geocoder rejects, so a standalone run would exit before the worker loop starts
+    // and no meter.readings.raw would ever be produced. On for both modes until the
+    // placeholder address params are replaced with a geocodable street.
+    .WithEnvironment("MeterSimulator__SmokeTest", "true");
 
 builder.AddNodeApp("notification-service", "../notification-service", "src/index.ts")
     .WithYarn()
@@ -158,6 +160,7 @@ builder.AddViteApp("grid-ops-console", "../grid-ops-console")
     .WithYarn()
     .WithHttpEndpoint(port: 5107, targetPort: 5107, isProxied: false)
     .WithEnvironment("VITE_GATEWAY_URL", gridOperationsGateway.GetEndpoint("http"))
+    .WithEnvironment("VITE_IDENTITY_URL", identity.GetEndpoint("https"))
     .WithReference(gridOperationsGateway)
     .WaitFor(gridOperationsGateway);
 
