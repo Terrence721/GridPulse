@@ -27,7 +27,7 @@ public sealed class AddGatewayCorsTests
 
         var policy = await GetPolicyAsync(host.Services, "gateway");
         Assert.NotNull(policy);
-        Assert.Equal(new[] { "http://localhost:5173", "https://ops.example.test" }, policy.Origins);
+        Assert.Equal(["http://localhost:5173", "https://ops.example.test"], policy.Origins);
         Assert.True(policy.AllowAnyHeader);
         Assert.True(policy.AllowAnyMethod);
     }

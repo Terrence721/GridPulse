@@ -20,10 +20,7 @@ public sealed class WorkOrderStatusUpdater(GridOperationsDbContext dbContext, Wo
         if (newStatus == "Restored" && workOrder.OutageId is { } outageId)
         {
             var outage = await dbContext.Outages.FindAsync([outageId], cancellationToken);
-            if (outage is not null)
-            {
-                outage.Status = "Restored";
-            }
+            outage?.Status = "Restored";
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);

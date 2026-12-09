@@ -57,7 +57,7 @@ public sealed class UsageAggregationDbContextModelTests
 
         var uniqueIndexes = entity.GetIndexes().Where(i => i.IsUnique).ToList();
         var index = Assert.Single(uniqueIndexes);
-        Assert.Equal(new[] { "AccountId", "PeriodStart" }, index.Properties.Select(p => p.Name));
+        Assert.Equal(["AccountId", "PeriodStart"], index.Properties.Select(p => p.Name));
     }
 
     // The meter/timestamp index exists to make lookups cheap, not to constrain writes: the same meter
@@ -71,7 +71,7 @@ public sealed class UsageAggregationDbContextModelTests
         Assert.NotNull(entity);
 
         var index = Assert.Single(entity.GetIndexes(), i => !i.IsUnique);
-        Assert.Equal(new[] { "MeterId", "Timestamp" }, index.Properties.Select(p => p.Name));
+        Assert.Equal(["MeterId", "Timestamp"], index.Properties.Select(p => p.Name));
 
         // Nothing else on this entity is unique beyond the key itself.
         Assert.DoesNotContain(entity.GetIndexes(), i => i.IsUnique);

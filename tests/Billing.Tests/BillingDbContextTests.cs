@@ -46,7 +46,7 @@ public sealed class BillingDbContextModelTests
 
         var index = Assert.Single(entity.GetIndexes(), i => i.IsUnique);
         Assert.Equal(
-            new[] { "AccountId", "PeriodStart", "PeriodEnd", "RatePlanType" },
+            ["AccountId", "PeriodStart", "PeriodEnd", "RatePlanType"],
             index.Properties.Select(p => p.Name));
     }
 
