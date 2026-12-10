@@ -216,7 +216,7 @@ public sealed class ConsentFlowTests
 
     private static void AssertHeadersOnPageResult(HttpResponseMessage response)
     {
-        const string csp = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; sandbox allow-forms allow-same-origin allow-scripts; base-uri 'self';";
+        const string csp = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self';";
 
         Assert.Equal("nosniff", IdentityWebApplicationFactory.Http.Header(response, "X-Content-Type-Options"));
         Assert.Equal("DENY", IdentityWebApplicationFactory.Http.Header(response, "X-Frame-Options"));

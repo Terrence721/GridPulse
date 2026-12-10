@@ -20,7 +20,9 @@ namespace GridPulse.AppHost.Tests;
 ///  * postgres + kafka <c>WithDataVolume()</c> — skipped, so tests get fresh
 ///    containers and clean Kafka state every run;
 ///  * <c>MeterSimulator__SmokeTest = "true"</c> — the simulator is parked (its
-///    loop is disabled), keeping the test environment deterministic;
+///    loop is disabled), keeping the test environment deterministic; a standalone
+///    run sets it to "false" instead, letting the simulator produce live
+///    meter.readings.raw on the shared demo block;
 ///  * the Windows <c>ApplicationStopping</c> stop-app.ps1 sweep — skipped, because
 ///    stop-app.ps1 matches the repository path in command lines and walks process
 ///    ancestry; registered under test hosting it would kill the test host itself.

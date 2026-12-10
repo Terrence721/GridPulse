@@ -103,7 +103,7 @@ public sealed class GrantsAndRedirectTests
         using var grants = await client.GetAsync("/Grants/Index", CancellationToken);
         Assert.Equal(HttpStatusCode.OK, grants.StatusCode);
 
-        const string csp = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; sandbox allow-forms allow-same-origin allow-scripts; base-uri 'self';";
+        const string csp = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self';";
         Assert.Equal("nosniff", IdentityWebApplicationFactory.Http.Header(grants, "X-Content-Type-Options"));
         Assert.Equal("DENY", IdentityWebApplicationFactory.Http.Header(grants, "X-Frame-Options"));
         Assert.Equal(csp, IdentityWebApplicationFactory.Http.Header(grants, "Content-Security-Policy"));

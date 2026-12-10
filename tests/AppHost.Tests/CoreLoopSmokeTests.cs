@@ -6,6 +6,7 @@ using Confluent.SchemaRegistry;
 using Confluent.SchemaRegistry.Serdes;
 using GridPulse.AppHost.Tests.Avro;
 using Aspire.Hosting.Testing;
+using GridPulse.Shared;
 
 namespace GridPulse.AppHost.Tests;
 
@@ -63,9 +64,15 @@ public sealed class CoreLoopSmokeTests
         var account = await createAccountResponse.Content.ReadFromJsonAsync<AccountResponse>(cancellationToken)
             ?? throw new InvalidOperationException("Account/Customer Service did not return an account.");
 
+        // Street values come from the same shared demo block the AppHost seeds its meters
+        // from, so the smoke test and a local development run can never drift apart. The
+        // smoke test itself never geocodes — it drives Kafka directly — so only the street
+        // name matters here, not the city or zip.
+        var demoBlock = DemoCityBlock.Default;
+
         var registerMeterResponse = await accountCustomerClient.PostAsJsonAsync(
             "/meters",
-            new { MeterId = meterId, AccountId = account.Id, StreetName = "Sunset Boulevard", StreetNumber = 1 },
+            new { MeterId = meterId, AccountId = account.Id, StreetName = demoBlock.StreetName, StreetNumber = 1 },
             cancellationToken);
         registerMeterResponse.EnsureSuccessStatusCode();
 

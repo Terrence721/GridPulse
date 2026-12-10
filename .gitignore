@@ -20,7 +20,13 @@ src/Identity/keys/
 
 ## Node / React
 node_modules/
-dist/
+# Build output only. A bare `dist/` matches at any depth, which also swallowed
+# the vendored third-party libraries under src/Identity/wwwroot/lib/*/dist/ -
+# their LICENSE/README files were committed but the actual bootstrap.min.css,
+# bootstrap.bundle.min.js and jquery.slim.min.js were never tracked, so a fresh
+# clone has no Identity login-page styling or scripts (three 404s in the browser).
+src/notification-service/dist/
+src/grid-ops-console/dist/
 .vite/
 # Vitest `--coverage` output (c8/istanbul reports), regenerated per run
 coverage/
