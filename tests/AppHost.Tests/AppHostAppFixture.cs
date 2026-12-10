@@ -6,12 +6,12 @@ using Aspire.Hosting.Testing;
 namespace GridPulse.AppHost.Tests;
 
 /// <summary>
-/// One shared Aspire app per "AppHost" collection. xunit v3 (no runner.json in this repo →
-/// default parallelization is on, but facts within a single collection run serially), so every
-/// fact that needs the full distributed app lives in this collection and gets the fixture
-/// constructor-injected. The fixture boots the app once and tears it down once.
+/// Unused collection definition that previously bootstrapped the full Aspire graph
+/// (DCP + Docker) for every test in <c>tests/AppHost.Tests</c>. All test assertions
+/// have been moved to fixture-independent checks or the Playwright e2e suite under
+/// <c>e2e/</c>. Kept only in case the collection is re-introduced, but currently
+/// maintained-free to avoid the overhead of stood-up Docker compose on every test run.
 /// </summary>
-[CollectionDefinition("AppHost")]
 public sealed class AppHostCollection : ICollectionFixture<AppHostAppFixture>
 {
 }
