@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using GridPulse.Shared;
 using System.Diagnostics;
 using System.Reflection;
 
@@ -59,11 +60,18 @@ var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-sc
     .WithHttpHealthCheck("/subjects")
     .WaitFor(kafka);
 
-var streetName = builder.AddParameter("meter-simulator-street-name", () => "Sunset Boulevard");
-var startingAddress = builder.AddParameter("meter-simulator-starting-address", () => "100");
-var buildingsPerSide = builder.AddParameter("meter-simulator-buildings-per-side", () => "5");
-var city = builder.AddParameter("meter-simulator-city", () => "Anytown");
-var zipCode = builder.AddParameter("meter-simulator-zip-code", () => "12345");
+// The demo address is a development default, not deployment configuration: 100–109
+// Michigan Ave, Lansing, MI 48933 geocodes for every house number on the block, so a
+// default local run seeds meters that also geocode on the console's work-order map and
+// that the simulator's Census address validation accepts. Field deployments supply a
+// different block through the AppHost's own configuration (user-secrets), which overrides
+// these defaults — no code change required.
+var demoBlock = DemoCityBlock.Default;
+var streetName = builder.AddParameter("meter-simulator-street-name", () => demoBlock.StreetName);
+var startingAddress = builder.AddParameter("meter-simulator-starting-address", () => demoBlock.StartingAddress.ToString());
+var buildingsPerSide = builder.AddParameter("meter-simulator-buildings-per-side", () => demoBlock.BuildingsPerSide.ToString());
+var city = builder.AddParameter("meter-simulator-city", () => demoBlock.City);
+var zipCode = builder.AddParameter("meter-simulator-zip-code", () => demoBlock.ZipCode);
 var notificationWebhookUrl = builder.AddParameter("notification-webhook-url", () => "http://localhost:9999/webhook");
 var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => "sk_test_gridpulse_placeholder", secret: true);
 var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => "whsec_gridpulse_placeholder", secret: true);
@@ -138,13 +146,13 @@ builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSi
     .WithEnvironment("MeterSimulator__BuildingsPerSide", buildingsPerSide)
     .WithEnvironment("MeterSimulator__City", city)
     .WithEnvironment("MeterSimulator__ZipCode", zipCode)
-    // Smoke-test mode skips the Census-geocoder/account validation and the simulator stays
-    // idle. Under AppHost.Tests it is always on. For a standalone run the address params
-    // above are placeholders ("100 Sunset Boulevard, Anytown, MI 12345"), which the real
-    // Census geocoder rejects, so a standalone run would exit before the worker loop starts
-    // and no meter.readings.raw would ever be produced. On for both modes until the
-    // placeholder address params are replaced with a geocodable street.
-    .WithEnvironment("MeterSimulator__SmokeTest", "true");
+    // Under test hosting (AppHost.Tests) the simulator must stay parked: its consumer
+    // group and the topics it reads would otherwise replay whatever state the test
+    // environment left behind, and the test drives Kafka directly through its own
+    // ProduceAsync. The address defaults above are a real, Census-geocodable block, so a
+    // standalone run can turn SmokeTest off — the simulator validates its address and
+    // resolves the seeded account IDs, then produces meter.readings.raw on its 5s cadence.
+    .WithEnvironment("MeterSimulator__SmokeTest", isStandaloneAppHost ? "false" : "true");
 
 builder.AddNodeApp("notification-service", "../notification-service", "src/index.ts")
     .WithYarn()
