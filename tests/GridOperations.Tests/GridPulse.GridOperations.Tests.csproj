@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -13,17 +13,17 @@
          the project reference: UsageAnomalyConsumerTests mocks IConsumer and throws
          ConsumeException itself, the same reason UsageAggregation.Tests names them. -->
     <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.14" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageReference Include="Moq" Version="4.21.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="11.0.1" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
     <!-- The WorkOrder -> Outage foreign key with OnDelete(SetNull) is invisible to the
          InMemory provider, which enforces no constraints at all, so a real relational
          provider is the only way to show the SetNull behaviour the model declares. -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
