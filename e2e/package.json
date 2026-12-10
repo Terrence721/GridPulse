@@ -1,0 +1,20 @@
+{
+  "name": "gridpulse-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "test:login": "playwright test auth-login",
+    "test:roles": "playwright test role-gating",
+    "test:logout": "playwright test logout",
+    "test:workorders": "playwright test work-orders-data",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

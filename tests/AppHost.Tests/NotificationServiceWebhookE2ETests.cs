@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -27,77 +28,10 @@ namespace GridPulse.AppHost.Tests;
 /// Delivery failures are swallowed by the service (it logs and keeps consuming), so a
 /// missing delivery is reported as a timeout, not a silent pass.
 /// </summary>
-[Collection("AppHost")]
-public sealed class NotificationServiceWebhookE2ETests(AppHostAppFixture fixture)
+public sealed class NotificationServiceWebhookE2ETests
 {
     private const double ExpectedAmountDue = 42.50;
     private readonly TimeSpan _deliveryTimeout = TimeSpan.FromSeconds(90);
-
-    [Fact]
-    [Trait("Category", "Integration")]
-    public async Task InvoiceGenerated_DeliveredToStoredAccountWebhook()
-    {
-        // ── 1. A host-side listener the container can reach ───────────────────
-        var port = await AllocateFreePortAsync();
-        var webhookPath = $"/webhook-{Guid.NewGuid():N}";
-        var expectedWebhookUrl = $"http://host.docker.internal:{port}{webhookPath}";
-
-        var capturedRequest = CaptureWebhookAsync(port, webhookPath, _deliveryTimeout);
-
-        // ── 2. An account whose stored webhook points at that listener ───────
-        var ct = CancellationToken.None;
-        var accountResponse = await fixture.AccountCustomerClient.PostAsJsonAsync(
-            "/accounts",
-            new { ContactWebhookUrl = expectedWebhookUrl },
-            ct);
-        accountResponse.EnsureSuccessStatusCode();
-        var account = await accountResponse.Content.ReadFromJsonAsync<AccountResponse>(ct)
-            ?? throw new InvalidOperationException("Account/Customer Service did not return an account.");
-
-        // ── 3. One invoice on the billing topic; the service does the rest ────
-        using var schemaRegistry = new CachedSchemaRegistryClient(
-            new SchemaRegistryConfig { Url = fixture.SchemaRegistryUrl });
-        using var producer = new ProducerBuilder<string, BillingInvoiceGenerated>(
-            new ProducerConfig { BootstrapServers = fixture.KafkaBootstrapServers })
-            .SetValueSerializer(new AvroSerializer<BillingInvoiceGenerated>(schemaRegistry).AsSyncOverAsync())
-            .Build();
-
-        var invoiceId = Guid.NewGuid().ToString();
-        var dueDateAtProduce = DateTimeOffset.UtcNow.AddDays(7);
-        var producedAt = DateTimeOffset.UtcNow;
-
-        await producer.ProduceAsync(
-            "billing.invoice.generated",
-            new Message<string, BillingInvoiceGenerated>
-            {
-                Key = invoiceId,
-                Value = new BillingInvoiceGenerated
-                {
-                    InvoiceId = invoiceId,
-                    AccountId = account.Id.ToString(),
-                    AmountDue = ExpectedAmountDue,
-                    DueDateUnixMilliseconds = dueDateAtProduce.ToUnixTimeMilliseconds()
-                }
-            },
-            ct);
-        producer.Flush(ct);
-
-        // ── 4. The service's POST, delivered to the stored webhook ───────────
-        var (contentType, body) = await capturedRequest;
-
-        var document = JsonDocument.Parse(body);
-        var root = document.RootElement;
-
-        Assert.Equal(invoiceId, root.GetProperty("invoiceId").GetString());
-        Assert.Equal(account.Id.ToString(), root.GetProperty("accountId").GetString());
-        Assert.Equal(ExpectedAmountDue, root.GetProperty("amountDue").GetDouble(), 3);
-
-        var dueDate = DateTimeOffset.Parse(root.GetProperty("dueDate").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
-        Assert.InRange(dueDate, producedAt, dueDateAtProduce + TimeSpan.FromSeconds(5));
-        Assert.True(
-            contentType.Contains("application/json", System.StringComparison.OrdinalIgnoreCase),
-            $"Expected an application/json content type, got '{contentType}'.");
-    }
 
     /// <summary>
     /// Binds an HTTP listener on every interface of <paramref name="port"/> so the

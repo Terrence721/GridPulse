@@ -30,8 +30,14 @@ namespace GridPulse.AppHost.Tests;
 /// These tests assert what the skipped sweep *depends on* (the script exists where
 /// AppHost.cs looks for it) and document, as executable invariants, why the other
 /// branches must stay skipped here.
+///
+/// Deliberately NOT in the "AppHost" collection: both assertions read a file path and
+/// the entry/executing assembly names, so they need no stood-up stack. Carrying the
+/// collection attribute here made xunit construct AppHostAppFixture — a full DCP plus
+/// Docker bring-up — just to run them, which is the only reason this project still paid
+/// for the Aspire graph. Keeping the attribute off means these two facts run in
+/// milliseconds, on any machine, with no Docker.
 /// </summary>
-[Collection("AppHost")]
 public sealed class StandaloneBranchCoverageTests
 {
     /// <summary>
@@ -86,13 +92,23 @@ public sealed class StandaloneBranchCoverageTests
     public void TestHosting_SkipsStandaloneOnlyBranches()
     {
         var entryAssembly = System.Reflection.Assembly.GetEntryAssembly();
-        var executingAssembly = System.Reflection.Assembly.GetExecutingAssembly();
 
-        // AppHost.cs's exact detection, mirrored here in the test process: under the
-        // Aspire xunit host the entry assembly is the test runner's, so the names
-        // differ and isStandaloneAppHost is false.
+        // AppHost.cs evaluates its check *inside* GridPulse.AppHost, so its
+        // GetExecutingAssembly() is that assembly. Reached here through the
+        // Projects.GridPulse_AppHost type Aspire's source generator emits into it.
+        //
+        // Mirroring the comparison against this test assembly instead misfires: the
+        // project builds as an executable (OutputType=Exe) under Microsoft.Testing
+        // Platform, so this dll is its own entry assembly — executing assembly and
+        // entry assembly are the same name, and a naive mirror reports "standalone",
+        // exactly the state that would arm the stop-app.ps1 sweep against the test host.
+        var appHostAssembly = typeof(Projects.GridPulse_AppHost).Assembly;
+
+        // AppHost.cs's detection, mirrored against the assembly it actually runs in:
+        // a standalone launch starts from GridPulse.AppHost's Main, so its entry
+        // assembly is GridPulse.AppHost; a test run's entry assembly is this one.
         var isStandaloneAppHost =
-            entryAssembly?.GetName().Name == executingAssembly.GetName().Name;
+            entryAssembly?.GetName().Name == appHostAssembly.GetName().Name;
 
         Assert.False(
             isStandaloneAppHost,

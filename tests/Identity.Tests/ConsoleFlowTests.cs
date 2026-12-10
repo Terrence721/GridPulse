@@ -240,15 +240,14 @@ public sealed class ConsoleFlowTests
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(CancellationToken));
         var keys = document.RootElement.GetProperty("keys");
 
-        // Dev mode generates one RSA signing key per host; the token's kid must match it.
-        Assert.Equal(1, keys.GetArrayLength());
-        var key = keys[0];
+        // Dev mode mints an RSA signing key per host and persists them under keys/, so a host that has
+        // started several times carries more than one; the one that signed the token must be in the set.
+        var key = keys.EnumerateArray().Single(k => k.GetProperty("kid").GetString() == token.AccessHeader!.Value("kid"));
         Assert.Equal("RSA", key.GetProperty("kty").GetString());
         Assert.Equal("sig", key.GetProperty("use").GetString());
         Assert.Equal("RS256", key.GetProperty("alg").GetString());
         Assert.True(key.TryGetProperty("e", out _));
         Assert.True(key.TryGetProperty("n", out _));
-        Assert.Equal(token.AccessHeader!.Value("kid"), key.GetProperty("kid").GetString());
     }
 
     [Fact]
