@@ -1,0 +1,1 @@
+{"fileId":"01b3c3c82abdc8a715b2","fileName":"logout.spec.ts","tests":[{"testId":"01b3c3c82abdc8a715b2-1fe4387c8df869c981cd","title":"signing out returns to the public landing and un-authenticates","projectName":"","location":{"file":"logout.spec.ts","line":8,"column":3},"duration":0,"annotations":[],"tags":[],"outcome":"skipped","path":["Logout"],"results":[],"ok":false}]}

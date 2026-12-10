@@ -1,0 +1,6 @@
+# Playwright runner output - regenerated per run, never committed.
+test-results/
+playwright-report/
+# The browser binaries Playwright downloads are cached under ~/.cache/ms-playwright
+# on the dev machine (or the CI runner); keep node_modules out at the repo level.
+node_modules/
