@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="Duende.IdentityServer" Version="7.0.8" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
   </ItemGroup>
 
   <PropertyGroup>
