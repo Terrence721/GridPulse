@@ -265,7 +265,7 @@ public sealed class MeterSimulatorOptionsValidationTests
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatRejectsNonPositiveIntervalSeconds()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatRejectsNonPositiveIntervalSeconds()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
@@ -273,23 +273,22 @@ public sealed class MeterSimulatorOptionsValidationTests
         builder.AddValidatedOptions<MeterSimulatorOptions>(MeterSimulatorOptions.SectionName);
         using var host = builder.Build();
 
-        // IStartupValidator is what the host runs before any hosted service starts, so this is the
-        // surface ValidateOnStart is reachable through: the Worker never sees an invalid interval.
-        var validator = host.Services.GetRequiredService<IStartupValidator>();
-
-        var exception = Assert.Throws<OptionsValidationException>(validator.Validate);
+        // Starting the host runs ValidateOnStart before any hosted service starts.
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => host.StartAsync(TestContext.Current.CancellationToken));
         Assert.Contains("IntervalSeconds must be a positive number of seconds.", exception.Message);
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
         builder.AddValidatedOptions<MeterSimulatorOptions>(MeterSimulatorOptions.SectionName);
         using var host = builder.Build();
 
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.StartAsync(TestContext.Current.CancellationToken);
+        await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
     private static HostApplicationBuilder NewApplicationBuilder() =>

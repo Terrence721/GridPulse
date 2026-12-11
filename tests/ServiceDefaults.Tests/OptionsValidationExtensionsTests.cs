@@ -59,31 +59,33 @@ public sealed class OptionsValidationExtensionsTests
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatRejectsInvalidConfiguration()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatRejectsInvalidConfiguration()
     {
         var builder = TestBuilders.NewApplicationBuilder();
         builder.AddValidatedOptions<ProbeOptions>(SectionName);
         using var host = builder.Build();
 
-        // IStartupValidator is what a host runs before startup hosted services, so this is the
+        // IAsyncStartupValidator is what a host runs before startup hosted services, so this is the
         // surface ValidateOnStart is reachable through. Assert on the validator directly: a bare
         // IHost.StartAsync on an empty host resolves it lazily and was observed not to throw.
-        var validator = host.Services.GetRequiredService<IStartupValidator>();
+        var validator = host.Services.GetRequiredService<IAsyncStartupValidator>();
 
-        var exception = Assert.Throws<OptionsValidationException>(validator.Validate);
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => validator.ValidateAsync(TestContext.Current.CancellationToken));
         Assert.Contains("DataAnnotation validation failed", exception.Message);
         Assert.Contains("The Name field is required", exception.Message);
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatAcceptsValidConfiguration()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatAcceptsValidConfiguration()
     {
         var builder = TestBuilders.NewApplicationBuilder();
         builder.Configuration[$"{SectionName}:Name"] = "gridpulse";
         builder.AddValidatedOptions<ProbeOptions>(SectionName);
         using var host = builder.Build();
 
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.Services.GetRequiredService<IAsyncStartupValidator>()
+            .ValidateAsync(TestContext.Current.CancellationToken);
     }
 
     /// <summary>
