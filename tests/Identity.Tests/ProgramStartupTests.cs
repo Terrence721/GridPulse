@@ -39,7 +39,10 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingSecret_FailsServicesConfigurationWithTheNamedGuard()
     {
-        var result = await LaunchAsync(without: ["SmokeTestClient__Secret"]);
+        // 60_000 rather than the 20_000 default: the guard's crash is printed within seconds of
+        // startup, but the process's final exit can lag past the default deadline on a loaded
+        // machine (host teardown after a failed host start), which flaked this test in CI.
+        var result = await LaunchAsync(without: ["SmokeTestClient__Secret"], timeoutMs: 60_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("SmokeTestClient:Secret must be set", result.StandardError);
