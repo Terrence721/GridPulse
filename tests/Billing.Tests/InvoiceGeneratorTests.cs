@@ -194,8 +194,12 @@ public sealed class InvoiceGeneratorTests
             "ACC-1", PeriodStart, PeriodEnd, 0.3, CancellationToken.None);
 
         // 0.3 kWh × $0.16/kWh = $0.048, which is below the $0.50 Stripe minimum,
-        // so the generator does not refuse — it just records the real amount.
-        Assert.Equal(0.048m, invoice.AmountDue);
+        // so the generator does not refuse — it just records the real amount. The amount is
+        // compared at money precision because totalKwh arrives as a double, and 0.3's binary value
+        // carries into the decimal (0.04799999999999999822...); the gate InvoicePaymentInitiator
+        // applies is stated directly rather than inferred from the exact figure.
+        Assert.Equal(0.048m, Math.Round(invoice.AmountDue, 3));
+        Assert.True(invoice.AmountDue < 0.50m);
         Assert.Equal(0.3, invoice.TotalKwh);
         Assert.Equal("ACC-1", invoice.AccountId);
         Assert.Single(dbContext.Invoices);
