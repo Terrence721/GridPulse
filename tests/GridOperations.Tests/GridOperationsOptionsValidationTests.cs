@@ -203,7 +203,7 @@ public sealed class GridOperationsOptionsValidationTests
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatRejectsZeroCorrelationAddressWindow()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatRejectsZeroCorrelationAddressWindow()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
@@ -211,25 +211,25 @@ public sealed class GridOperationsOptionsValidationTests
         builder.AddValidatedOptions<GridOperationsOptions>(GridOperationsOptions.SectionName);
         using var host = builder.Build();
 
-        // IStartupValidator is what the host runs before any hosted service starts, so this is the surface
-        // ValidateOnStart is reachable through: UsageAnomalyConsumer never sees an unusable window.
-        var validator = host.Services.GetRequiredService<IStartupValidator>();
+        // IAsyncStartupValidator is what the host runs before any hosted service starts, so this is the
+        // surface ValidateOnStart is reachable through: UsageAnomalyConsumer never sees an unusable window.
+        var validator = host.Services.GetRequiredService<IAsyncStartupValidator>();
 
-        var exception = Assert.Throws<OptionsValidationException>(validator.Validate);
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => validator.ValidateAsync());
         Assert.Contains(
             "CorrelationAddressWindow must be set to the maximum street-number distance between correlated anomalies.",
             exception.Message);
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
         builder.AddValidatedOptions<GridOperationsOptions>(GridOperationsOptions.SectionName);
         using var host = builder.Build();
 
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.Services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync();
     }
 
     private static HostApplicationBuilder NewApplicationBuilder() =>
