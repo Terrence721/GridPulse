@@ -138,6 +138,19 @@ Open [`GridPulse.code-workspace`](GridPulse.code-workspace) in VS Code for the c
 - `backup-postgres.ps1` / `restore-postgres.ps1` — back up/restore GridPulse's live local Postgres data; a backup runs automatically at the start of every `run-app.ps1` session.
 - `start-apphost-background.ps1` / `setup-gridpulse-autostart-task.ps1` — run the AppHost unattended and register it to start automatically at Windows logon via a Scheduled Task, independent of VS Code or any editor being open.
 
+### Playwright e2e suite — the app must be running first
+
+The e2e tests (`e2e/`) drive a real browser against the real stack: a live console dev server, Duende Identity, the gateway, and the Postgres data behind them. The suite's `globalSetup` (`e2e/src/global-setup.ts`) **waits for** the console and **discovers this session's Identity/Gateway ports from it** — it never boots the Aspire graph itself, because standing up the full graph from under the test runner OOMs a 16 GB host (see `e2e/playwright.config.ts`). So with no app running, `globalSetup` times out after 120 s and the run aborts with zero tests executed — the suite can only go green against a live session.
+
+Use [`run-e2e.ps1`](run-e2e.ps1) at the repo root; it bridges that gap with two modes:
+
+- **attach** (default behavior when the console is already reachable, e.g. `http://localhost:5107/`): runs the suite against the live session and never touches it — no start, no cleanup. This is the mode to use after [`scripts/run-app.ps1`](scripts/run-app.ps1) or `dotnet run --project src/AppHost`.
+- **start**: if the console is *not* reachable, builds and launches the AppHost in the background, waits up to 10 min for the console to become healthy, runs the suite, then sweeps the session's processes and containers (same cleanup as `run-app.ps1`).
+
+```powershell
+pwsh ./run-e2e.ps1
+```
+
 ### Prerequisites
 
 - .NET 10 SDK
