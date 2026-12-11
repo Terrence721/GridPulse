@@ -2,19 +2,57 @@
 // per-session Identity + Gateway ports it was configured with, and verify
 // OIDC discovery. Ports are read from the Vite-transformed oidcConfig.ts the
 // console serves, so nothing here is hardcoded to a session.
+//
+// All probes go through httpGet() below rather than global fetch(): the local
+// Identity dev cert is self-signed and untrusted, so undici's fetch() rejects
+// it ("self-signed certificate"). This is a dev-only connectivity check, so we
+// tolerate an untrusted chain (rejectUnauthorized: false) for the probe; the
+// real auth round-trip happens in the browser, which opts out via
+// ignoreHTTPSErrors.
 
-async function fetchTextWithRetry(
+import http from 'node:http'
+import https from 'node:https'
+
+// Single GET of an http(s) URL, tolerant of self-signed certs. Resolves the
+// body on 2xx/3xx, rejects on other statuses or transport errors.
+function httpGet(url: string, timeoutMs = 10_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const lib = url.startsWith('https:') ? https : http
+    const req = lib.get(
+      url,
+      { rejectUnauthorized: false, timeout: timeoutMs },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => {
+          const status = res.statusCode ?? 0
+          if (status >= 200 && status < 400) {
+            resolve(Buffer.concat(chunks).toString('utf8'))
+          } else {
+            reject(new Error(`HTTP ${status} for ${url}`))
+          }
+        })
+      },
+    )
+    req.on('error', (err) => reject(err))
+    req.on('timeout', () => {
+      req.destroy()
+      reject(new Error(`timed out after ${timeoutMs}ms fetching ${url}`))
+    })
+  })
+}
+
+// Poll GET until the URL responds or the deadline passes. Returns the body,
+// or throws a "did not become healthy" error naming the URL and label.
+async function getTextWithRetry(
   url: string,
   timeoutMs: number,
   label: string,
-): Promise<string | undefined> {
+): Promise<string> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url, { cache: 'no-store' })
-      if (res.ok) {
-        return await res.text()
-      }
+      return await httpGet(url)
     } catch {
       // Not reachable yet; keep waiting until the deadline.
     }
@@ -24,14 +62,9 @@ async function fetchTextWithRetry(
 }
 
 async function verifyOidcDiscovery(identityUrl: string): Promise<void> {
-  try {
-    const res = await fetch(`${identityUrl}/.well-known/openid-configuration`, { cache: 'no-store' })
-    if (!res.ok) {
-      throw new Error(`OIDC discovery at ${identityUrl} returned HTTP ${res.status}`)
-    }
-  } catch (error) {
-    throw new Error(`Identity at ${identityUrl} is not reachable: ${(error as Error).message}`)
-  }
+  const body = await httpGet(`${identityUrl}/.well-known/openid-configuration`)
+  // The Duende discovery document is a JSON object; confirm it parsed as JSON.
+  JSON.parse(body)
 }
 
 export default async function setup() {
@@ -39,20 +72,17 @@ export default async function setup() {
   const timeoutMs = Number(process.env.E2E_CONSOLE_READY_TIMEOUT_MS ?? 120_000)
 
   // 1) Wait for the console to be up.
-  const root = await fetchTextWithRetry(`${consoleUrl}/`, timeoutMs, 'the console root page')
-  if (root === undefined) {
-    throw new Error('Console root fetch timed out')
-  }
+  await getTextWithRetry(`${consoleUrl}/`, timeoutMs, 'the console root page')
 
   // 2) Discover the Identity + Gateway URLs from the Vite-transformed oidcConfig
   //    module. The transformed source carries an `import.meta.env` literal with
   //    every VITE_* value, so both URLs are readable here with no hardcoding.
-  const oidcSource = await fetchTextWithRetry(
+  const oidcSource = await getTextWithRetry(
     `${consoleUrl}/src/auth/oidcConfig.ts`,
     10_000,
     'the served oidcConfig module',
   )
-  const envBlock = oidcSource?.match(/import\.meta\.env\s*=\s*(\{[\s\S]*?\})/)?.[1] ?? ''
+  const envBlock = oidcSource.match(/import\.meta\.env\s*=\s*(\{[\s\S]*?\})/)?.[1] ?? ''
   const identityUrl = (envBlock.match(/"VITE_IDENTITY_URL"\s*:\s*"([^"]+)"/)?.[1] ?? 'https://localhost:7105').replace(/\/$/, '')
   const gatewayUrl = (envBlock.match(/"VITE_GATEWAY_URL"\s*:\s*"([^"]+)"/)?.[1] ?? 'http://localhost:5106').replace(/\/$/, '')
 
