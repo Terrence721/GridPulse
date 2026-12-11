@@ -215,7 +215,8 @@ public sealed class GridOperationsOptionsValidationTests
         // surface ValidateOnStart is reachable through: UsageAnomalyConsumer never sees an unusable window.
         var validator = host.Services.GetRequiredService<IAsyncStartupValidator>();
 
-        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => validator.ValidateAsync());
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => validator.ValidateAsync(TestContext.Current.CancellationToken));
         Assert.Contains(
             "CorrelationAddressWindow must be set to the maximum street-number distance between correlated anomalies.",
             exception.Message);
@@ -229,7 +230,8 @@ public sealed class GridOperationsOptionsValidationTests
         builder.AddValidatedOptions<GridOperationsOptions>(GridOperationsOptions.SectionName);
         using var host = builder.Build();
 
-        await host.Services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync();
+        await host.Services.GetRequiredService<IAsyncStartupValidator>()
+            .ValidateAsync(TestContext.Current.CancellationToken);
     }
 
     private static HostApplicationBuilder NewApplicationBuilder() =>

@@ -286,7 +286,7 @@ public sealed class GridOperationsGatewayOptionsValidationTests
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatRejectsAnEmptyOriginsArray()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatRejectsAnEmptyOriginsArray()
     {
         // No origins keys at all: binding leaves the [] initializer in place, which is the value the validator
         // has to refuse before AnomalyRelayConsumer ever starts relaying to a hub nothing can connect to.
@@ -301,24 +301,26 @@ public sealed class GridOperationsGatewayOptionsValidationTests
         builder.AddValidatedOptions<GridOperationsGatewayOptions>(GridOperationsGatewayOptions.SectionName);
         using var host = builder.Build();
 
-        // IStartupValidator is what the host runs before any hosted service starts - the surface ValidateOnStart
-        // is reachable through. Anomalies could otherwise be relayed to the hub while the console that reads
-        // them is locked out.
-        var validator = host.Services.GetRequiredService<IStartupValidator>();
+        // IAsyncStartupValidator is what the host runs before any hosted service starts - the async surface
+        // ValidateOnStart is reachable through. Anomalies could otherwise be relayed to the hub while the
+        // console that reads them is locked out.
+        var validator = host.Services.GetRequiredService<IAsyncStartupValidator>();
 
-        var exception = Assert.Throws<OptionsValidationException>(validator.Validate);
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => validator.ValidateAsync(CancellationToken.None));
         Assert.Contains(EmptyOriginsMessage, exception.Message);
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
         builder.AddValidatedOptions<GridOperationsGatewayOptions>(GridOperationsGatewayOptions.SectionName);
         using var host = builder.Build();
 
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.Services.GetRequiredService<IAsyncStartupValidator>()
+            .ValidateAsync(CancellationToken.None);
     }
 
     private static HostApplicationBuilder NewApplicationBuilder() =>

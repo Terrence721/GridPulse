@@ -244,7 +244,7 @@ public sealed class UsageAnomalyOptionsValidationTests
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatRejectsNonPositiveExpectedReadingIntervalSeconds()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatRejectsNonPositiveExpectedReadingIntervalSeconds()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
@@ -252,23 +252,25 @@ public sealed class UsageAnomalyOptionsValidationTests
         builder.AddValidatedOptions<UsageAnomalyOptions>(UsageAnomalyOptions.SectionName);
         using var host = builder.Build();
 
-        // IStartupValidator is what the host runs before any hosted service starts, so this is the
+        // IAsyncStartupValidator is what the host runs before any hosted service starts, so this is the
         // surface ValidateOnStart is reachable through: UsageAnomalyDetector never sees an invalid cadence.
-        var validator = host.Services.GetRequiredService<IStartupValidator>();
+        var validator = host.Services.GetRequiredService<IAsyncStartupValidator>();
 
-        var exception = Assert.Throws<OptionsValidationException>(validator.Validate);
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => validator.ValidateAsync(TestContext.Current.CancellationToken));
         Assert.Contains("ExpectedReadingIntervalSeconds must be set to the meter's normal reading cadence.", exception.Message);
     }
 
     [Fact]
-    public void AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
+    public async Task AddValidatedOptions_RegistersStartupValidator_ThatAcceptsAConfiguredDeployment()
     {
         var builder = NewApplicationBuilder();
         ConfigureSection(builder, ValidOptions());
         builder.AddValidatedOptions<UsageAnomalyOptions>(UsageAnomalyOptions.SectionName);
         using var host = builder.Build();
 
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.Services.GetRequiredService<IAsyncStartupValidator>()
+            .ValidateAsync(TestContext.Current.CancellationToken);
     }
 
     private static HostApplicationBuilder NewApplicationBuilder() =>
