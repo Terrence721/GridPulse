@@ -1,8 +1,10 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Config } from "./config.js";
 
-const mockLoadConfig = vi.fn();
-const mockRunNotificationConsumer = vi.fn();
+const { mockLoadConfig, mockRunNotificationConsumer } = vi.hoisted(() => ({
+  mockLoadConfig: vi.fn(),
+  mockRunNotificationConsumer: vi.fn()
+}));
 
 vi.mock("./config.js", () => ({
   loadConfig: mockLoadConfig
@@ -12,6 +14,11 @@ vi.mock("./notificationConsumer.js", () => ({
   runNotificationConsumer: mockRunNotificationConsumer
 }));
 
+// index.ts only auto-starts when it is the actual entrypoint (`tsx src/index.ts`);
+// when vitest imports it as a module the guard is false, so importing it runs no
+// startup work — the tests drive startNotificationService() directly.
+import { startNotificationService } from "./index.js";
+
 describe("index entrypoint", () => {
   const config: Config = {
     kafkaBrokers: ["localhost:9092"],
@@ -19,22 +26,18 @@ describe("index entrypoint", () => {
     accountCustomerBaseUrl: "http://account-customer"
   };
 
+  const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
   beforeEach(() => {
-    vi.resetModules();
     vi.clearAllMocks();
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it("loads config and starts the notification consumer", async () => {
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mockLoadConfig.mockReturnValueOnce(config);
     mockRunNotificationConsumer.mockResolvedValueOnce(undefined);
 
-    await import("./index.js");
+    await startNotificationService();
 
     expect(mockLoadConfig).toHaveBeenCalledTimes(1);
     expect(mockRunNotificationConsumer).toHaveBeenCalledWith(config);
@@ -42,31 +45,47 @@ describe("index entrypoint", () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
-  it("logs and exits with code 1 when loadConfig throws", async () => {
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const startupError = new Error("missing env");
-    mockLoadConfig.mockImplementationOnce(() => {
-      throw startupError;
-    });
+  it("retries loadConfig failures, then logs and exits with code 1", async () => {
+    vi.useFakeTimers();
+    try {
+      const startupError = new Error("missing env");
+      mockLoadConfig.mockImplementation(() => {
+        throw startupError;
+      });
 
-    await import("./index.js");
+      const promise = startNotificationService();
+      // Backoffs are 5s*2^n for n=1..11 → total 5s*(2^12−2) = 20,470s of fake
+      // time; advancing a little past it (2^12 terms) guarantees the 12th
+      // attempt fires within the single call, which cascades all 11 sleeps.
+      await vi.advanceTimersByTimeAsync(5 * 2 ** 12 * 1000);
+      await promise;
 
-    expect(mockRunNotificationConsumer).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledWith("Notification Service failed to start:", startupError);
-    expect(exitSpy).toHaveBeenCalledWith(1);
-  });
+      expect(mockLoadConfig).toHaveBeenCalledTimes(12);
+      expect(mockRunNotificationConsumer).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith("Notification Service failed to start after retries:", startupError);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
 
-  it("logs and exits with code 1 when runNotificationConsumer rejects", async () => {
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const consumerError = new Error("kafka unavailable");
-    mockLoadConfig.mockReturnValueOnce(config);
-    mockRunNotificationConsumer.mockRejectedValueOnce(consumerError);
+  it("retries consumer failures, then logs and exits with code 1", async () => {
+    vi.useFakeTimers();
+    try {
+      const consumerError = new Error("kafka unavailable");
+      mockLoadConfig.mockImplementation(() => config);
+      mockRunNotificationConsumer.mockRejectedValue(consumerError);
 
-    await import("./index.js");
+      const promise = startNotificationService();
+      await vi.advanceTimersByTimeAsync(5 * 2 ** 12 * 1000);
+      await promise;
 
-    expect(errorSpy).toHaveBeenCalledWith("Notification Service failed to start:", consumerError);
-    expect(exitSpy).toHaveBeenCalledWith(1);
-  });
+      expect(mockLoadConfig).toHaveBeenCalledTimes(12);
+      expect(mockRunNotificationConsumer).toHaveBeenCalledTimes(12);
+      expect(errorSpy).toHaveBeenCalledWith("Notification Service failed to start after retries:", consumerError);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
 });
