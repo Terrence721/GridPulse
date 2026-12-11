@@ -156,7 +156,10 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingSchemaRegistryEndpoint_FailsTheHostStartWithTheNamedGuard()
     {
-        var result = await LaunchAsync(without: ["services__schema-registry__http__0"]);
+        // 60_000 rather than the 20_000 default: the guard's crash is printed within seconds of startup,
+        // but the process's final exit can lag past the default deadline on a loaded machine (the host
+        // teardown that follows a failed host start), which flaked this test in CI.
+        var result = await LaunchAsync(without: ["services__schema-registry__http__0"], timeoutMs: 60_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("Schema registry endpoint not configured.", result.StandardError);
@@ -168,7 +171,9 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingKafkaBootstrapServers_FailsTheHostStartWithTheNamedGuard()
     {
-        var result = await LaunchAsync(without: ["ConnectionStrings__kafka"]);
+        // 60_000 rather than the 20_000 default, for the same reason as the schema-registry scenario
+        // above.
+        var result = await LaunchAsync(without: ["ConnectionStrings__kafka"], timeoutMs: 60_000);
 
         Assert.NotEqual(0, AssertExited(result));
         // Aspire.Confluent.Kafka's own settings validation (KafkaConsumerSettings.Validate), reached the
