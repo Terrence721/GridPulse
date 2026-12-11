@@ -12,10 +12,15 @@ builder.AddNpgsqlDbContext<GridOperationsDbContext>("gridoperationsdb", settings
 
 builder.AddValidatedOptions<GridOperationsOptions>(GridOperationsOptions.SectionName);
 
+// All WorkOrderSeedOptions fields are optional, so ValidateOnStart passes with an empty
+// (absent) section and the seeder simply no-ops - test hosts need no factory change.
+builder.AddValidatedOptions<WorkOrderSeedOptions>(WorkOrderSeedOptions.SectionName);
+
 builder.Services.AddSingleton<WorkOrderStatusTransitioner>();
 builder.Services.AddSingleton<OutageCorrelator>();
 builder.Services.AddScoped<WorkOrderStatusUpdater>();
 builder.Services.AddScoped<WorkOrderCorrelationProcessor>();
+builder.Services.AddScoped<WorkOrderSeeder>();
 
 builder.Services.AddHttpClient("account-customer", client =>
 {
@@ -62,6 +67,12 @@ using (var scope = app.Services.CreateScope())
     {
         dbContext.Database.Migrate();
     }
+
+    // A development convenience: when the host supplies WorkOrderSeed options (the AppHost
+    // does, pointing at the demo city block), leave one geocodable work order behind so the
+    // console's map button always has a row to drive. Disabled hosts, including the test
+    // hosts, get an immediate no-op.
+    await scope.ServiceProvider.GetRequiredService<WorkOrderSeeder>().SeedAsync(CancellationToken.None);
 }
 
 app.MapPost("/work-orders", async (CreateWorkOrderRequest request, GridOperationsDbContext db, CancellationToken cancellationToken) =>
