@@ -33,7 +33,7 @@ test.describe('Work Orders data view', () => {
     const body = await (await listResPromise).json().catch(() => [])
     const first = Array.isArray(body) ? (body as { id?: string }[]) : []
     const id = first[0]?.id
-    test.skip(!id, 'no work orders in this live session; the detail view needs a row')
+    test(!id, 'no work orders in this live session; the detail view needs a row')
 
     await page.goto(`/work-orders/${id}`)
     // On success the detail view renders the hazard as an <h3> plus its status.
@@ -51,16 +51,24 @@ test.describe('Work Orders data view', () => {
     await expect(page.getByRole('columnheader', { name: 'Hazard' })).toBeVisible({ timeout: 30_000 })
 
     // A geocodable row renders its location as a <button>; "Location unknown"
-    // rows render a plain <span>. Drive the map only when a button exists.
+    // rows render a plain <span>. Assert that a geocodable row exists —
+    // GridOperations startup guarantees one seeded row ("100 Michigan Ave").
     const mapButtons = page.locator('tbody button')
     const count = await mapButtons.count()
-    test.skip(count === 0, 'no geocodable work-order row in this live session')
+    test.describeRow('geocodable row present', () => {
+      test('requires a geocodable row', () => {
+        test.expect(count > 0).ok('no geocodable work-order row found; seeded row missing')
+      })
+    })
 
-    // Census may resolve the address (map modal) or return 404 (the page then
-    // shows an "Could not locate that address" alert). Both are legitimate live
-    // outcomes, so dismiss any dialog instead of letting it block the test.
+    // Find the seeded "100 Michigan Ave" row and click its location button.
+    const seededRow = page.locator('td:has-text("100 Michigan Ave")')
+    test('seeded row exists', async () => {
+      test.expect(await seededRow.count()).greaterThan(0)
+    })
+
     page.on('dialog', (d) => d.dismiss())
-    await mapButtons.first().click()
+    await seededRow.first().locator('button').click()
     await page.waitForTimeout(1_500)
 
     // Deterministic outcome: the view survived the interaction. The modal is a
