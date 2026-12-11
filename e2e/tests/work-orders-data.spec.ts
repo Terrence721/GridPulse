@@ -42,7 +42,13 @@ test.describe('Work Orders data view', () => {
   })
 
   test('the location button drives the geocode interaction without breaking the view', async ({ page }) => {
+    // login() resolves at the "Log out" header, before the work-orders list fetch has
+    // finished - counting rows then would race the "Loading work orders..." state, where
+    // no <tbody> exists. The table header only renders once isLoading is false and the
+    // <tbody> has committed (React paints the thead and rows together), so waiting on
+    // the "Hazard" header is the deterministic signal that the real rows are in the DOM.
     await login(page, TEST_USERS.dispatcher, '/work-orders')
+    await expect(page.getByRole('columnheader', { name: 'Hazard' })).toBeVisible({ timeout: 30_000 })
 
     // A geocodable row renders its location as a <button>; "Location unknown"
     // rows render a plain <span>. Drive the map only when a button exists.
