@@ -180,6 +180,27 @@ public sealed class InvoiceGeneratorTests
         Assert.Equal(0.0, invoice.TotalKwh);
     }
 
+    // The InvoicePaymentInitiator gate at line 32 skips Stripe checkout when
+    // AmountDue < $0.50. This test confirms that an invoice whose amount due is
+    // legitimately below that threshold (e.g. a fractional kWh) persists with the
+    // correct low amount and does NOT cause the generator to throw or assert.
+    [Fact]
+    public async Task GenerateAsync_AmountDueBelowStripeMinimum_PersistsCorrectly()
+    {
+        await using var dbContext = CreateDbContext();
+        var generator = CreateGenerator(dbContext);
+
+        var invoice = await generator.GenerateAsync(
+            "ACC-1", PeriodStart, PeriodEnd, 0.3, CancellationToken.None);
+
+        // 0.3 kWh × $0.16/kWh = $0.048, which is below the $0.50 Stripe minimum,
+        // so the generator does not refuse — it just records the real amount.
+        Assert.Equal(0.048m, invoice.AmountDue);
+        Assert.Equal(0.3, invoice.TotalKwh);
+        Assert.Equal("ACC-1", invoice.AccountId);
+        Assert.Single(dbContext.Invoices);
+    }
+
     // DueDate is GeneratedAt plus PaymentTermsDays, computed on the freshly-assigned GeneratedAt rather
     // than on the period - so re-aggregating a period moves the deadline with the regeneration, and the
     // distance between the two is the only invariant. BillingOptions' Range(1, ...) gate is what keeps

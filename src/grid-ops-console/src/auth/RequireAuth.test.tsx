@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import RequireAuth from './RequireAuth'
+import RequireRole from './RequireRole'
 
 const signinRedirect = vi.fn()
 const signoutRedirect = vi.fn()
@@ -94,5 +95,46 @@ describe('RequireAuth', () => {
     render(<RequireAuth />)
 
     expect(signinRedirect).not.toHaveBeenCalled()
+  })
+
+  it('combines RequireAuth and RequireRole: redirects unauthenticated users even with role prop', () => {
+    mockUseAuth.mockReturnValue({ isLoading: false, isAuthenticated: false, error: null, signinRedirect })
+    mockUseLocation.mockReturnValue({ pathname: '/work-orders/new' })
+
+    render(<RequireRole role="dispatcher" />)
+
+    expect(signinRedirect).toHaveBeenCalledWith({ state: '/work-orders/new' })
+    expect(screen.queryByText('Redirecting to login...')).toBeInTheDocument()
+  })
+
+  it('combines RequireAuth and RequireRole: renders Access denied when authenticated but lacking role', () => {
+    mockUseAuth.mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+      user: { profile: { role: 'customer' } },
+      error: null,
+      signoutRedirect,
+    })
+
+    render(<RequireRole role="dispatcher" />)
+
+    expect(screen.getByRole('heading', { name: 'Access denied' })).toBeInTheDocument()
+    expect(screen.getByText('This page is only available to dispatchers.')).toBeInTheDocument()
+    expect(screen.queryByTestId('role-outlet')).not.toBeInTheDocument()
+  })
+
+  it('combines RequireAuth and RequireRole: renders outlet when authenticated with correct role', () => {
+    mockUseAuth.mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+      user: { profile: { role: 'dispatcher' } },
+      error: null,
+      signoutRedirect,
+    })
+
+    render(<RequireRole role="dispatcher" />)
+
+    expect(screen.getByTestId('role-outlet')).toBeInTheDocument()
+    expect(screen.queryByText('Access denied')).not.toBeInTheDocument()
   })
 })
