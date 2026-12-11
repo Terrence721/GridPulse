@@ -9,8 +9,14 @@ test.describe('Logout', () => {
     await login(page, TEST_USERS.dispatcher, '/outages')
     await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
 
-    // signoutRedirect() -> Identity end-session -> post_logout_redirect_uri ("/").
+    // signoutRedirect() -> Identity end-session. AutomaticRedirectAfterSignOut
+    // is disabled, so Duende shows its own logout-complete page with a manual
+    // "here" link back to the console rather than redirecting on arrival.
     await page.getByRole('button', { name: 'Log out' }).click()
+    await expect(page.getByText('You are now logged out')).toBeVisible()
+
+    // Follow the return link to the console's public landing.
+    await page.getByRole('link', { name: 'here' }).click()
     await expect(page.getByRole('heading', { name: 'GridPulse', level: 1 })).toBeVisible()
 
     // A protected route now bounces to the login form again.
