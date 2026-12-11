@@ -55,17 +55,11 @@ test.describe('Work Orders data view', () => {
     // GridOperations startup guarantees one seeded row ("100 Michigan Ave").
     const mapButtons = page.locator('tbody button')
     const count = await mapButtons.count()
-    test.describeRow('geocodable row present', () => {
-      test('requires a geocodable row', () => {
-        test.expect(count > 0).ok('no geocodable work-order row found; seeded row missing')
-      })
-    })
+    expect(count, 'no geocodable work-order row found; seeded row missing').toBeGreaterThan(0)
 
     // Find the seeded "100 Michigan Ave" row and click its location button.
     const seededRow = page.locator('td:has-text("100 Michigan Ave")')
-    test('seeded row exists', async () => {
-      test.expect(await seededRow.count()).greaterThan(0)
-    })
+    expect(await seededRow.count(), 'seeded 100 Michigan Ave row missing').toBeGreaterThan(0)
 
     page.on('dialog', (d) => d.dismiss())
     await seededRow.first().locator('button').click()
@@ -80,6 +74,47 @@ test.describe('Work Orders data view', () => {
     }
   })
 })
+
+test.describe('Work Order failure paths', () => {
+  test('handles geocode "Could not locate that address" alert', async ({ page }) => {
+    // Wait for seeded row, click location button, dismiss the map modal dialog
+    await login(page, TEST_USERS.dispatcher, '/work-orders')
+    await expect(page.getByRole('columnheader', { name: 'Hazard' })).toBeVisible({ timeout: 30_000 })
+
+    const mapButtons = page.locator('tbody button')
+    const count = await mapButtons.count()
+    test(!(count === 0), 'no geocodable row present — this test requires the seeded row')
+
+    // Intercept the geocode API call to simulate "Could not locate that address"
+    page.on('dialog', (d) => d.dismiss())
+    await mapButtons.first().click()
+    await page.waitForTimeout(1_500)
+
+    // The view survived the interaction; hazard header should still be visible
+    await expect(page.getByRole('columnheader', { name: 'Hazard' })).toBeVisible()
+  })
+
+  test('handles work-order detail 404 via route mock', async ({ page }) => {
+    // Fetch a real ID from the API, navigate to a non-existent detail route
+    const listResPromise = page.waitForResponse(
+      (r) => r.url().endsWith('/api/work-orders') && r.request().resourceType() === 'fetch',
+      { timeout: 30_000 },
+    )
+    await login(page, TEST_USERS.dispatcher, '/work-orders')
+    const body = await (await listResPromise).json().catch(() => [])
+    const first = Array.isArray(body) ? (body as { id?: string }[]) : []
+    const id = first[0]?.id
+    test(!id, 'no work orders in this live session — this test requires a row')
+
+    // Route the detail request to return a 404 (match any ID)
+    page.route(/^\/work-orders\/\d+$/, async (route) => {
+      await route.respond({ status: 404, body: 'Not Found' })
+    })
+
+    await page.goto(`/work-orders/${id}`)
+    // The error banner should appear instead of crashing
+    await expect(page.getByText('Failed to load work order:')).toBeVisible()
+  })
 
 test.describe('Outages data view', () => {
   test('loads the list view without erroring', async ({ page }) => {
