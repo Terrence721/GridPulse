@@ -119,7 +119,16 @@ var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperati
     .WaitFor(schemaRegistry)
     .WithReference(accountCustomer)
     .WaitFor(accountCustomer)
-    .WithHttpHealthCheck(path: "/health", endpointName: "http");
+    .WithHttpHealthCheck(path: "/health", endpointName: "http")
+    // Seed one geocodable work order on the demo block at startup so the console's
+    // work-order map button always has a row to drive. The seeder is idempotent, and
+    // the hazard type is a non-SuspectedOutage field report, which the correlation
+    // processor's draft filter never touches.
+    .WithEnvironment("WorkOrderSeed__Enabled", "true")
+    .WithEnvironment("WorkOrderSeed__HazardType", "VegetationContact")
+    .WithEnvironment("WorkOrderSeed__StreetName", streetName)
+    .WithEnvironment("WorkOrderSeed__StreetNumber", startingAddress)
+    .WithEnvironment("WorkOrderSeed__Description", "Vegetation contact: a branch is brushing a live conductor near the transformer.");
 
 var gridOperationsGateway = builder.AddDotnetProject("grid-operations-gateway", "../GridOperationsGateway/GridPulse.GridOperationsGateway.csproj")
     .WithReference(gridOperations)
