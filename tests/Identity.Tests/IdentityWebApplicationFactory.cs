@@ -70,6 +70,7 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
             RequireClientSecret = false,
             RequireConsent = true,
             AllowRememberConsent = true,
+            AllowOfflineAccess = true,
             RedirectUris = { redirectUri },
             AllowedScopes = { "openid", "profile", "roles", "grid-ops-api" },
             AccessTokenLifetime = 3600,

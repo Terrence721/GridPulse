@@ -134,6 +134,34 @@ public sealed class ConsoleFlowTests
     }
 
     [Fact]
+    public async Task RefreshToken_CanBeUsedOnlyOnce()
+    {
+        using var factory = new IdentityWebApplicationFactory();
+        using var client = factory.NewClient();
+        var code = await SignInAndRedeemCodeAsync(client);
+        var token = await IdentityWebApplicationFactory.RedeemAsync(client, code);
+        Assert.Equal(200, token.Status);
+        using var document = JsonDocument.Parse(token.Body);
+        var refreshToken = document.RootElement.GetProperty("refresh_token").GetString()!;
+        Assert.False(string.IsNullOrEmpty(refreshToken));
+
+        var request = new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["client_id"] = "grid-ops-console",
+            ["refresh_token"] = refreshToken,
+        };
+        var refreshed = await IdentityWebApplicationFactory.TokenAsync(client, request);
+        Assert.Equal(200, refreshed.Status);
+        using var refreshedDocument = JsonDocument.Parse(refreshed.Body);
+        Assert.False(string.IsNullOrEmpty(refreshedDocument.RootElement.GetProperty("refresh_token").GetString()));
+
+        var reused = await IdentityWebApplicationFactory.TokenAsync(client, request);
+        Assert.Equal(400, reused.Status);
+        Assert.Equal("invalid_grant", reused.Error);
+    }
+
+    [Fact]
     public async Task RedemptionWithTheWrongPkceVerifier_IsInvalidGrant()
     {
         using var factory = new IdentityWebApplicationFactory();
@@ -398,8 +426,6 @@ public sealed class ConsoleFlowTests
         {
             // A scope outside the configured set.
             IdentityWebApplicationFactory.AuthorizeUrl(scope: "nonsense-scope"),
-            // offline_access is configured but not on this client's allowed scopes.
-            IdentityWebApplicationFactory.AuthorizeUrl(scope: "offline_access"),
             // A redirect_uri the console client never registered.
             "/connect/authorize?client_id=grid-ops-console&response_type=code&redirect_uri="
                 + Uri.EscapeDataString("http://localhost:5107/other")

@@ -54,6 +54,7 @@ public static class Config
                 AllowedGrantTypes = GrantTypes.Code,
                 RequirePkce = true,
                 RequireClientSecret = false,
+                AllowOfflineAccess = true,
 
                 RedirectUris = { "http://localhost:5107/callback" },
                 PostLogoutRedirectUris = { "http://localhost:5107/" },

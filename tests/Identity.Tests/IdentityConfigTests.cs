@@ -95,6 +95,7 @@ public sealed class IdentityConfigTests
         Assert.Equal(["authorization_code"], client.AllowedGrantTypes.ToArray());
         Assert.True(client.RequirePkce);
         Assert.False(client.RequireClientSecret);
+        Assert.True(client.AllowOfflineAccess);
         Assert.Empty(client.ClientSecrets);
 
         Assert.Equal(["http://localhost:5107/callback"], client.RedirectUris.ToArray());
