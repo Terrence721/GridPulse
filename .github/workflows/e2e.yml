@@ -1,0 +1,99 @@
+name: Playwright E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  e2e:
+    name: End-to-End Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'yarn'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Playwright browsers
+        run: yarn workspace gridpulse-e2e exec playwright install --with-deps chromium
+
+      - name: Install Aspire CLI
+        run: |
+          curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
+          export PATH="$HOME/.dotnet/tools:$PATH"
+
+      - name: Trust .NET development certificates
+        run: |
+          dotnet dev-certs https --trust
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust"
+
+      - name: Start AppHost in background
+        run: |
+          dotnet build src/AppHost -c Release
+          # Start AppHost as background process
+          dotnet run --project src/AppHost -c Release > e2e/test-results/apphost.log 2>&1 &
+          APPHOST_PID=$!
+          echo "AppHost PID: $APPHOST_PID"
+
+      - name: Wait for console to be ready
+        timeout-minutes: 5
+        run: |
+          MAX_WAIT=300000
+          ELAPSED=0
+          while [ $ELAPSED -lt $MAX_WAIT ]; do
+            if curl -s -o /dev/null -w '' -f http://localhost:5107/weatherforecast; then
+              echo "Console is healthy at http://localhost:5107"
+              exit 0
+            fi
+            sleep 5
+            ELAPSED=$((ELAPSED + 5))
+            echo "Waiting for console... $ELAPSED/$MAX_WAIT seconds"
+          done
+          echo "WARNING: Console not reachable within timeout"
+          exit 1
+
+      - name: Run Playwright E2E tests
+        env:
+          CI: 1
+          E2E_CONSOLE_URL: http://localhost:5107
+          E2E_CONSOLE_READY_TIMEOUT_MS: 300000
+        run: yarn workspace gridpulse-e2e test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 30
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: e2e/test-results/
+          retention-days: 30
