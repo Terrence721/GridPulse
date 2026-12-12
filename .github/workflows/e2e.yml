@@ -26,10 +26,13 @@ jobs:
             11.0.x
 
       - name: Setup Node.js
+        # No `cache: yarn` here: setup-node's yarn cache only supports Yarn 1
+        # and shells out to the runner's global yarn, which hard-fails on the
+        # project's "packageManager": "yarn@4.18.0" pin (Yarn 1.22.22 error).
+        # Corepack (enabled below) owns Yarn versioning for this job instead.
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'yarn'
 
       - name: Enable Corepack
         run: corepack enable
