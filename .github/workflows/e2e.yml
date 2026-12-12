@@ -74,18 +74,19 @@ jobs:
           SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
         run: |
           dotnet build src/AppHost -c Release
+          mkdir -p e2e/test-results
           # Start AppHost as background process
           dotnet run --project src/AppHost -c Release > e2e/test-results/apphost.log 2>&1 &
           APPHOST_PID=$!
           echo "AppHost PID: $APPHOST_PID"
 
       - name: Wait for console to be ready
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: |
-          MAX_WAIT=300000
+          MAX_WAIT=300
           ELAPSED=0
           while [ $ELAPSED -lt $MAX_WAIT ]; do
-            if curl -s -o /dev/null -w '' -f http://localhost:5107/weatherforecast; then
+            if curl -s -o /dev/null -f http://localhost:5107/; then
               echo "Console is healthy at http://localhost:5107"
               exit 0
             fi
