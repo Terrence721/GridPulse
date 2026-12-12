@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Confluent.SchemaRegistry;
 using GridPulse.Billing;
+using GridPulse.Shared;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -14,9 +15,11 @@ namespace GridPulse.Billing.Tests;
 // The process-launch class below runs Program.cs's startup gates, which sit after builder.Build() and
 // end the process with a value that can be asserted:
 //
-//   L82  TryValidateStartupOptions<BillingOptions>()   -> return 1
-//   L87  TryValidateStartupOptions<StripeOptions>()    -> return 1
-//   L92  GetRequiredService<BillingDbContext>() / Migrate()
+//   L83  TryValidateStartupOptions<BillingOptions>()   -> return 1
+//   L88  TryValidateStartupOptions<StripeOptions>()    -> return 1
+//   L93  Placeholder-secrets refusal (non-Development, Stripe values still
+//        SecretPlaceholders)                             -> return 1
+//   L116 GetRequiredService<BillingDbContext>() / Migrate()
 //
 // A WebApplicationFactory host never gets that far: reaching the gates means starting the host, and the
 // host start resolves the Kafka consumer first, so a startup fault there surfaces as an exception from
@@ -162,6 +165,23 @@ public sealed class ProgramStartupTests
         // The failure is the database, not the gates: a run that had stopped at an options gate would have
         // exited 1 and named an option instead.
         Assert.DoesNotContain("DataAnnotation validation failed", result.AllOutput);
+    }
+
+    // The options gate above proves the Stripe values are *present*; this one proves they are not still the
+    // placeholders the AppHost's secret AddParameter defaults ship. Launch in Production with exactly
+    // those committed values: both options gates pass, the placeholder refusal fires, and the message
+    // names the override remedy an operator has to act on.
+    [Fact]
+    public async Task ProductionStart_OnTheCommittedStripePlaceholders_RefusesToStart()
+    {
+        var result = await Launch(new Dictionary<string, string>
+        {
+            ["Stripe__SecretKey"] = SecretPlaceholders.StripeSecretKey,
+            ["Stripe__WebhookSigningSecret"] = SecretPlaceholders.StripeWebhookSigningSecret
+        });
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Startup refused: Billing is running on the committed Stripe placeholder values.", result.AllOutput);
     }
 
     private static async Task<LaunchResult> Launch(Dictionary<string, string> config, int timeoutMs = 60_000)

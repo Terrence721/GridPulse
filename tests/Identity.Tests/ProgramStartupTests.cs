@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using GridPulse.Shared;
 using Microsoft.Extensions.Hosting;
 
 namespace GridPulse.Identity.Tests;
@@ -71,6 +72,20 @@ public sealed class ProgramStartupTests
         Assert.Contains("Application started", result.StandardOutput);
         Assert.DoesNotContain("DataAnnotation validation failed", result.StandardError);
         Assert.DoesNotContain("Unhandled exception", result.StandardError);
+    }
+
+    // The placeholder the AppHost's identity-smoke-test-client-secret parameter falls back to is a
+    // development convenience, not a secret a deployment may run on. Pinned here the same way the
+    // options gate above is pinned: Production, the committed placeholder value, and the startup
+    // refusal must name the operator-facing remedy.
+    [Fact]
+    public async Task ProductionStart_OnTheCommittedPlaceholderSecret_RefusesToStart()
+    {
+        var result = await LaunchAsync(
+            overrides: new Dictionary<string, string> { ["SmokeTestClient__Secret"] = SecretPlaceholders.IdentitySmokeTestClientSecret });
+
+        Assert.Equal(1, AssertExited(result));
+        Assert.Contains("Startup refused: Identity is running on the committed smoke-test client-secret placeholder.", result.StandardError);
     }
 
     private static async Task<LaunchResult> LaunchAsync(

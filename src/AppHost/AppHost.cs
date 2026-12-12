@@ -73,9 +73,18 @@ var buildingsPerSide = builder.AddParameter("meter-simulator-buildings-per-side"
 var city = builder.AddParameter("meter-simulator-city", () => demoBlock.City);
 var zipCode = builder.AddParameter("meter-simulator-zip-code", () => demoBlock.ZipCode);
 var notificationWebhookUrl = builder.AddParameter("notification-webhook-url", () => "http://localhost:9999/webhook");
-var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => "sk_test_gridpulse_placeholder", secret: true);
-var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => "whsec_gridpulse_placeholder", secret: true);
-var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => "smoke-test-client-secret", secret: true);
+// The three secret parameters below ship *placeholder* fallbacks so an unconfigured local run
+// still starts. They are marked secret: true, so the committed values are dev-only and every
+// override path — user-secrets on the machine running the AppHost
+// (`dotnet user-secrets set "Parameters:stripe-secret-key" … --id <AppHost UserSecretsId>`),
+// `--params-file`, or environment variables — wins without a code change; in a deployment a
+// vault or platform secret store fills those environment variables instead. The consuming
+// services refuse to start on these exact values outside Development (Billing/Identity
+// Program.cs, against GridPulse.Shared.SecretPlaceholders), so a non-Development run that
+// forgets to override them fails fast at startup rather than running on committed secrets.
+var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => SecretPlaceholders.StripeSecretKey, secret: true);
+var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => SecretPlaceholders.StripeWebhookSigningSecret, secret: true);
+var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => SecretPlaceholders.IdentitySmokeTestClientSecret, secret: true);
 
 var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
     .WithReference(accountsDb)
