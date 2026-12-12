@@ -95,6 +95,7 @@ public sealed class IdentityConfigTests
         Assert.Equal(["authorization_code"], client.AllowedGrantTypes.ToArray());
         Assert.True(client.RequirePkce);
         Assert.False(client.RequireClientSecret);
+        Assert.True(client.AllowOfflineAccess);
         Assert.Empty(client.ClientSecrets);
 
         Assert.Equal(["http://localhost:5107/callback"], client.RedirectUris.ToArray());
@@ -105,7 +106,7 @@ public sealed class IdentityConfigTests
         // client: "roles" is where the role claim comes from for the ID token. OrderBy puts
         // "grid-ops-api" first.
         Assert.Equal(
-            ["grid-ops-api", "openid", "profile", "roles"],
+            ["grid-ops-api", "offline_access", "openid", "profile", "roles"],
             client.AllowedScopes.OrderBy(s => s).ToArray());
 
         Assert.Equal(3600, client.AccessTokenLifetime);

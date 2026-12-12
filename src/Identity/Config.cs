@@ -54,13 +54,21 @@ public static class Config
                 AllowedGrantTypes = GrantTypes.Code,
                 RequirePkce = true,
                 RequireClientSecret = false,
+                AllowOfflineAccess = true,
 
                 RedirectUris = { "http://localhost:5107/callback" },
                 PostLogoutRedirectUris = { "http://localhost:5107/" },
                 AllowedCorsOrigins = { "http://localhost:5107" },
 
-                AllowedScopes = { "openid", "profile", "roles", "grid-ops-api" },
+                AllowedScopes = { "openid", "profile", "roles", "grid-ops-api", "offline_access" },
                 AccessTokenLifetime = 3600,
+                // Enable refresh-token-based silent renew. SlidingRefreshTokenLifetime
+                // extends the refresh token's validity as long as it's used within the
+                // window; absolute expiration still applies after SlidingRefreshTokenLifetime
+                // without use. AbsoluteRefreshTokenLifetime is the hard ceiling.
+                RefreshTokenUsage = TokenUsage.OneTimeOnly,
+                AbsoluteRefreshTokenLifetime = 2592000, // 30 days
+                SlidingRefreshTokenLifetime = 2592000, // 30 days (same as absolute for 30-day window)
             },
 
             // Machine-to-machine client used only by the automated Aspire
