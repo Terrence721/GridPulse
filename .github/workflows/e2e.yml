@@ -52,11 +52,26 @@ jobs:
           export PATH="$HOME/.dotnet/tools:$PATH"
 
       - name: Trust .NET development certificates
+        # Aspire 17's DCP serves service endpoints over HTTPS with the shared
+        # .NET dev certificate. A fresh runner has none, so DCP falls back to
+        # an untrusted ephemeral cert and the e2e suite's HTTPS calls die with
+        # UntrustedRoot. On Linux, dev-certs implements --trust by writing
+        # hashed symlinks into ~/.aspnet/dev-certs/trust, and OpenSSL only
+        # honors directories listed in SSL_CERT_DIR - without that export the
+        # command itself exits 4 ("trust directory must be listed in
+        # SSL_CERT_DIR"). No sudo needed: everything stays in $HOME.
+        # The export MUST come first: each step is a fresh shell, and the
+        # command checks SSL_CERT_DIR before it trusts.
         run: |
-          dotnet dev-certs https --trust
           export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust"
+          dotnet dev-certs https --trust
 
       - name: Start AppHost in background
+        # SSL_CERT_DIR carries the trusted dev cert into the spawned service
+        # tree (DCP + every .NET service): the step's env block survives the
+        # step boundary that the Trust step's export did not.
+        env:
+          SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
         run: |
           dotnet build src/AppHost -c Release
           # Start AppHost as background process
