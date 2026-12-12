@@ -42,6 +42,9 @@ jobs:
         # global yarn 1.22.22.
         run: corepack enable
 
+      - name: Activate Yarn 4.18.0
+        run: corepack prepare yarn@4.18.0 --activate
+
       - name: Install Aspire CLI
         # AppHost.Tests references AppHost, which requires the Aspire CLI
         # bundle to build (ASPIRE013 in Aspire 17) even though its own tests
