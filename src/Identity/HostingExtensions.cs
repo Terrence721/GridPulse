@@ -21,8 +21,18 @@ internal static class HostingExtensions
 
                 // see https://docs.duendesoftware.com/identityserver/v6/fundamentals/resources/
                 options.EmitStaticAudienceClaim = true;
-            })
-            .AddTestUsers(TestUsers.Users);
+            });
+
+        // The demo user store — and its committed passwords (DispatcherDemo!1,
+        // IdentityAdmin!1, ConsoleAdminDemo!1, ...) — is a development
+        // convenience, not a production identity source. Gate it on the same
+        // IsDevelopment() check the self-registration page already uses, so a
+        // non-development Identity never seeds demo credentials and must instead
+        // be configured with a real user store.
+        if (builder.Environment.IsDevelopment())
+        {
+            isBuilder.AddTestUsers(TestUsers.Users);
+        }
 
         // in-memory, code config
         isBuilder.AddInMemoryIdentityResources(Config.IdentityResources);

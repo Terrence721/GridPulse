@@ -2,6 +2,7 @@ using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
+using GridPulse.Shared;
 
 namespace GridPulse.AppHost.Tests;
 
@@ -183,7 +184,7 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
                 ["grant_type"] = "client_credentials",
                 ["client_id"] = SmokeTestClientId,
                 ["client_secret"] = Environment.GetEnvironmentVariable("SmokeTestClient__Secret")
-                                     ?? "smoke-test-client-secret",
+                                     ?? SecretPlaceholders.IdentitySmokeTestClientSecret,
                 ["scope"] = SmokeTestApiScope
             }),
             CancellationToken.None);

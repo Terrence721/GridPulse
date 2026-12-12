@@ -18,7 +18,7 @@ namespace GridPulse.Identity.Pages.Login;
 [AllowAnonymous]
 public class Index : PageModel
 {
-    private readonly TestUserStore _users;
+    private readonly TestUserStore? _users;
     private readonly IIdentityServerInteractionService _interaction;
     private readonly IEventService _events;
     private readonly IAuthenticationSchemeProvider _schemeProvider;
@@ -36,8 +36,12 @@ public class Index : PageModel
         IEventService events,
         TestUserStore? users = null)
     {
-        // this is where you would plug in your own custom identity management library (e.g. ASP.NET Identity)
-        _users = users ?? throw new InvalidOperationException("Please call 'AddTestUsers(TestUsers.Users)' on the IIdentityServerBuilder in Startup or remove the TestUserStore from the AccountController.");
+        // this is where you would plug in your own custom identity management library (e.g. ASP.NET Identity).
+        // The demo TestUserStore is registered only in Development (gated on
+        // IsDevelopment() in HostingExtensions), so outside Development _users
+        // is intentionally null: local login falls through to "invalid
+        // credentials" below until a real user store is wired in.
+        _users = users;
             
         _interaction = interaction;
         _schemeProvider = schemeProvider;
@@ -96,7 +100,7 @@ public class Index : PageModel
         if (ModelState.IsValid)
         {
             // validate username/password against in-memory store
-            if (_users.ValidateCredentials(Input.Username, Input.Password))
+            if (_users is not null && _users.ValidateCredentials(Input.Username, Input.Password))
             {
                 var user = _users.FindByUsername(Input.Username);
                 await _events.RaiseAsync(new UserLoginSuccessEvent(user.Username, user.SubjectId, user.Username, clientId: context?.Client.ClientId));

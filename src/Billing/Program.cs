@@ -4,6 +4,7 @@ using Confluent.SchemaRegistry;
 using Confluent.SchemaRegistry.Serdes;
 using GridPulse.Billing;
 using GridPulse.Billing.Avro;
+using GridPulse.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Stripe;
@@ -87,6 +88,29 @@ if (!app.Services.TryValidateStartupOptions<BillingOptions>())
 if (!app.Services.TryValidateStartupOptions<StripeOptions>())
 {
     return 1;
+}
+
+if (!builder.Environment.IsDevelopment())
+{
+    // The gate above proved the Stripe values are present; this one proves they are not still
+    // the placeholders the AppHost's `AddParameter(..., secret: true)` defaults fall back to —
+    // single-sourced in GridPulse.Shared.SecretPlaceholders. Those defaults exist so an
+    // unconfigured *development* run can still start; outside Development, reaching this point
+    // with them means the operator never overrode them (user-secrets or --params-file locally,
+    // a vault or platform secret store in a deployment), and a service that would sign Stripe
+    // webhook events with a value committed in the repo must not start.
+    var stripe = app.Services.TryGetValidatedStartupOptions<StripeOptions>();
+    if (stripe is not null
+        && (string.Equals(stripe.SecretKey, SecretPlaceholders.StripeSecretKey, StringComparison.Ordinal)
+            || string.Equals(stripe.WebhookSigningSecret, SecretPlaceholders.StripeWebhookSigningSecret, StringComparison.Ordinal)))
+    {
+        Console.Error.WriteLine(
+            "Startup refused: Billing is running on the committed Stripe placeholder values. " +
+            "Override the AppHost's stripe-secret-key / stripe-webhook-secret (user-secrets or " +
+            "--params-file locally; a vault or platform secret store in a deployment) so " +
+            "Stripe:SecretKey and Stripe:WebhookSigningSecret carry real secrets, then restart.");
+        return 1;
+    }
 }
 
 using (var scope = app.Services.CreateScope())

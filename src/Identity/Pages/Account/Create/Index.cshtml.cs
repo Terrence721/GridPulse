@@ -17,7 +17,7 @@ namespace GridPulse.Identity.Pages.Create;
 [AllowAnonymous]
 public class Index : PageModel
 {
-    private readonly TestUserStore _users;
+    private readonly TestUserStore? _users;
     private readonly IIdentityServerInteractionService _interaction;
     private readonly IWebHostEnvironment _environment;
 
@@ -29,8 +29,12 @@ public class Index : PageModel
         IWebHostEnvironment environment,
         TestUserStore? users = null)
     {
-        // this is where you would plug in your own custom identity management library (e.g. ASP.NET Identity)
-        _users = users ?? throw new InvalidOperationException("Please call 'AddTestUsers(TestUsers.Users)' on the IIdentityServerBuilder in Startup or remove the TestUserStore from the AccountController.");
+        // this is where you would plug in your own custom identity management library (e.g. ASP.NET Identity).
+        // The demo TestUserStore is registered only in Development (gated on
+        // IsDevelopment() in HostingExtensions). Outside Development the page
+        // 404s before _users is ever used, so a null store is expected and safe
+        // here; in Development the gate guarantees it is registered.
+        _users = users;
 
         _interaction = interaction;
         _environment = environment;
@@ -54,7 +58,7 @@ public class Index : PageModel
 
     public async Task<IActionResult> OnPost()
     {
-        if (!_environment.IsDevelopment())
+        if (!_environment.IsDevelopment() || _users == null)
         {
             return NotFound();
         }
