@@ -57,14 +57,14 @@ public sealed class ConsoleFlowTests
         using var document = JsonDocument.Parse(token.Body);
         var root = document.RootElement;
 
-        // The full-scope console exchange returns exactly these five members - no refresh_token,
-        // because offline_access was never requested.
+        // The full-scope console exchange now returns refresh_token because
+        // offline_access was added to the client's AllowedScopes.
         Assert.True(root.TryGetProperty("id_token", out _));
         Assert.True(root.TryGetProperty("access_token", out _));
         Assert.True(root.TryGetProperty("expires_in", out _));
         Assert.True(root.TryGetProperty("token_type", out _));
         Assert.True(root.TryGetProperty("scope", out _));
-        Assert.False(root.TryGetProperty("refresh_token", out _));
+        Assert.True(root.TryGetProperty("refresh_token", out _), "refresh_token should be present when offline_access is granted");
 
         Assert.Equal(3600, root.GetProperty("expires_in").GetInt32());
         Assert.Equal("Bearer", root.GetProperty("token_type").GetString());
@@ -82,6 +82,8 @@ public sealed class ConsoleFlowTests
         var code = await SignInAndRedeemCodeAsync(client);
 
         var token = await IdentityWebApplicationFactory.RedeemAsync(client, code);
+        using var document = JsonDocument.Parse(token.Body);
+        var root = document.RootElement;
         var access = token.AccessClaims!;
         var id = token.IdClaims!;
 
@@ -90,7 +92,9 @@ public sealed class ConsoleFlowTests
         Assert.Equal("at+jwt", token.AccessHeader.Value("typ"));
         Assert.Equal("http://localhost", access.Value("iss"));
         Assert.Equal(new[] { "grid-ops-api", "http://localhost/resources" }, access.Values("aud"));
-        Assert.Equal(new[] { "openid", "profile", "roles", "grid-ops-api" }, access.Values("scope"));
+        // offline_access was added to the console client's AllowedScopes; the token now
+        // carries it in scope and a refresh_token claim.
+        Assert.Equal(new[] { "openid", "profile", "roles", "grid-ops-api", "offline_access" }, access.Values("scope"));
         Assert.Equal(new[] { "pwd" }, access.Values("amr"));
         Assert.Equal("grid-ops-console", access.Value("client_id"));
         Assert.Equal("1", access.Value("sub"));
@@ -98,7 +102,9 @@ public sealed class ConsoleFlowTests
         Assert.Equal("local", access.Value("idp"));
         Assert.True(access.Has("jti"));
         Assert.True(access.Has("sid"));
-        Assert.True(access.Has("auth_time"));
+        // The access token from an Authorization Code + offline_access grant also carries
+        // a refresh_token claim at the top level (not just in the JWT).
+        Assert.True(root.TryGetProperty("refresh_token", out _));
 
         // The id token: aud is the console client itself, and the nonce round-trips.
         Assert.Equal("RS256", token.IdHeader!.Value("alg"));

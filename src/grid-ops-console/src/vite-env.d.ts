@@ -25,6 +25,13 @@ interface ImportMetaEnv {
    * to https://localhost:7105 when absent.
    */
   VITE_IDENTITY_URL: string
+  /**
+   * Base URL of the Grid Operations Console SPA (the origin used for
+   * callback/redirect URIs and CORS). Set by the Aspire AppHost in dev;
+   * must be set in any real deployment. Falls back to
+   * http://localhost:5107 when absent, matching the dev-server port.
+   */
+  VITE_CONSOLE_ORIGIN: string
 }
 
 interface ImportMeta {

@@ -54,7 +54,8 @@ public sealed class GridOperationsGatewayOptionsValidationTests
     [Theory]
     [InlineData("http://localhost:5173")]
     [InlineData("https://grid-ops.example.com")]
-    [InlineData("null")] // CORS treats the literal "null" origin as "no Origin header"; a real value, not an absence
+    [InlineData("http://localhost:5107")]
+[InlineData("null")] // CORS treats the literal "null" origin as "no Origin header"; a real value, not an absence
     public void Validate_SingleAllowedOrigin_ProducesNoErrors(string origin)
     {
         var options = ValidOptions();

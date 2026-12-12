@@ -41,7 +41,7 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
     public const string SmokeClientSecret = "gridpulse-test-smoke-secret";
 
     /// <summary>Scopes the console client is configured to ask for.</summary>
-    public const string ConsoleScopes = "openid profile roles grid-ops-api";
+    public const string ConsoleScopes = "openid profile roles grid-ops-api offline_access";
 
     /// <summary>Test client that requires consent, used to drive the Consent page over HTTP.</summary>
     public const string ConsentWebClientId = "consent-test-web";
