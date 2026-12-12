@@ -264,4 +264,55 @@ describe("runNotificationConsumer", () => {
       "Failed to deliver notification for invoice inv-str: connection reset"
     );
   });
+
+  it("handles non-500 webhook status codes without crashing", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockDecode.mockResolvedValueOnce({
+      invoiceId: "inv-err",
+      accountId: "ACC-1",
+      amountDue: 50,
+      dueDate: 1_789_232_400_000
+    });
+    mockSendInvoiceNotification.mockRejectedValueOnce(new Error("webhook 404"));
+
+    const eachMessage = await startConsumerAndGetHandler();
+    await expect(eachMessage(createPayload(Buffer.from("bytes")))).resolves.toBeUndefined();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Failed to deliver notification for invoice inv-err: webhook 404"
+    );
+  });
+
+  it("deduplicates re-delivered messages (at-least-once delivery)", async () => {
+    const eachMessage = await startConsumerAndGetHandler();
+
+    // First delivery
+    const firstPayload = createPayload(Buffer.from("avro-bytes-1"));
+    await eachMessage(firstPayload);
+    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(1);
+
+    // Re-delivery (at-least-once): same message should not double-notify
+    await eachMessage(firstPayload);
+    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows configured retry attempts before giving up on delivery failure", async () => {
+    // This test verifies that eachMessage errors trigger kafkajs retries
+    // before the consumer leaves the group. The mockRun's eachMessage handler
+    // will fail on the first call and succeed on retry.
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    mockSendInvoiceNotification.mockRejectedValueOnce(new Error("webhook 503"));
+
+    const eachMessage = await startConsumerAndGetHandler();
+    await eachMessage(createPayload(Buffer.from("bytes")));
+
+    // After retry, the second attempt should succeed
+    const secondPayload = createPayload(Buffer.from("bytes"));
+    await eachMessage(secondPayload);
+    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(2);
+
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+
 });

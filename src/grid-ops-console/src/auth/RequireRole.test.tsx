@@ -44,4 +44,22 @@ describe('RequireRole', () => {
     expect(screen.getByText('This page is only available to dispatchers.')).toBeInTheDocument()
     expect(screen.queryByTestId('role-outlet')).not.toBeInTheDocument()
   })
+
+  it('renders Access denied when user is loading', () => {
+    mockUseAuth.mockReturnValue({ isLoading: true, user: { profile: { role: 'dispatcher' } } })
+
+    render(<RequireRole role="dispatcher" />)
+
+    expect(screen.getByRole('heading', { name: 'Access denied' })).toBeInTheDocument()
+    expect(screen.queryByTestId('role-outlet')).not.toBeInTheDocument()
+  })
+
+  it('renders Access denied when user is unauthenticated', () => {
+    mockUseAuth.mockReturnValue({ isLoading: false, isAuthenticated: false, error: null })
+
+    render(<RequireRole role="dispatcher" />)
+
+    expect(screen.getByRole('heading', { name: 'Access denied' })).toBeInTheDocument()
+    expect(screen.queryByTestId('role-outlet')).not.toBeInTheDocument()
+  })
 })
