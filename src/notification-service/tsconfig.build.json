@@ -1,0 +1,12 @@
+// Production build config, used by `yarn workspace notification-service build`.
+//
+// It extends the main tsconfig so the compiler settings stay in one place, and
+// its only job beyond that is to keep the *.test.ts files out of the shipped
+// bundle. They live in the same src/ directory as the sources, and tsc has no
+// build-time declaration for vitest's `describe`/`it`/`vi`, so compiling them
+// here would fail; vitest runs them through its own transpile-only pipeline
+// instead, and the IDE keeps type coverage through the main tsconfig.
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["src/**/*.test.ts"]
+}
