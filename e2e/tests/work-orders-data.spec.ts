@@ -58,8 +58,10 @@ test.describe('Work Orders data view', () => {
 
     // GridOperations startup seeds the geocodable "100 Michigan Ave" row; its
     // location cell renders as a <button>. A missing button means the seeded row
-    // is gone - a hard failure.
-    const seededButton = page.getByRole('button', { name: SEEDED_ROW })
+    // is gone - a hard failure. The live pipeline may also open a *second* work
+    // order at the same address, so anchor on the first such button rather than
+    // an exact-match locator (which would trip Playwright's strict mode).
+    const seededButton = page.getByRole('button', { name: SEEDED_ROW }).first()
     await expect(seededButton, `seeded "${SEEDED_ROW}" row missing`).toBeVisible({ timeout: 10_000 })
 
     // Census may resolve the address (map modal) or fail (the page then raises an
@@ -106,7 +108,9 @@ test.describe('Work Order failure paths', () => {
     await login(page, TEST_USERS.dispatcher, '/work-orders')
     await expect(page.getByRole('columnheader', { name: 'Hazard' })).toBeVisible({ timeout: 30_000 })
 
-    const seededButton = page.getByRole('button', { name: SEEDED_ROW })
+    // Same anchor as the data-view test above: the live pipeline may open a second
+    // "100 Michigan Ave" work order, so .first() keeps this off strict mode.
+    const seededButton = page.getByRole('button', { name: SEEDED_ROW }).first()
     await expect(seededButton, `seeded "${SEEDED_ROW}" row missing`).toBeVisible({ timeout: 10_000 })
 
     // Capture the native alert the catch branch raises, then dismiss it.
