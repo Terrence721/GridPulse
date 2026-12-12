@@ -40,8 +40,10 @@ public static class Config
             }
         ];
 
-    public static IEnumerable<Client> Clients(IConfiguration configuration) =>
-        [
+    public static IEnumerable<Client> Clients(IConfiguration configuration)
+    {
+        var clients = new List<Client>
+        {
             // The Grid Operations console SPA - Authorization Code + PKCE, no
             // secret since a browser app can't keep one confidential.
             new()
@@ -75,5 +77,28 @@ public static class Config
 
                 AllowedScopes = { "grid-ops-api" },
             },
-        ];
+        };
+
+        // The machine-to-machine client MeterSimulator and GridOperations use for their
+        // account-customer calls. Unlike the smoke client above it is optional: a deployment
+        // that never wires M2MClient:Secret keeps exactly today's client set (the test hosts
+        // and standalone launches rely on that), so this entry is appended only when the key
+        // is present rather than thrown on when it is missing.
+        var m2mSecret = configuration["M2MClient:Secret"];
+        if (!string.IsNullOrEmpty(m2mSecret))
+        {
+            clients.Add(new Client
+            {
+                ClientId = "grid-ops-m2m",
+                ClientName = "Grid Ops M2M",
+
+                AllowedGrantTypes = GrantTypes.ClientCredentials,
+                ClientSecrets = { new Secret(m2mSecret.Sha256()) },
+
+                AllowedScopes = { "grid-ops-api" },
+            });
+        }
+
+        return clients;
+    }
 }

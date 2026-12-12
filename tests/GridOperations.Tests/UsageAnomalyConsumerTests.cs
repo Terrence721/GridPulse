@@ -72,6 +72,18 @@ public sealed class UsageAnomalyConsumerTests
                 Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)))
         });
 
+    // A 401 is a misconfiguration, not a data gap: the M2M credential the account-customer handler
+    // mints is missing or rotated, so every later lookup hits the same wall. The consumer must not
+    // treat it as the 404 "no such meter" path (that would log the wrong reason and hide the real
+    // cause); it logs a credential-specific warning and skips just this message, keeping the loop
+    // alive to self-heal once the credential is fixed.
+    private static FakeHttpClientFactory UnauthorizedMeterClient() =>
+        new(new Dictionary<string, HttpMessageHandler>
+        {
+            ["account-customer"] = new FakeHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized)))
+        });
+
     // The consumer builds WorkOrderCorrelationProcessor through GetRequiredService on a scope, and that
     // processor is sealed with a concrete constructor (DbContext, OutageCorrelator,
     // WorkOrderStatusTransitioner), so it cannot be replaced by a mock - the container has to build it for
@@ -255,6 +267,47 @@ public sealed class UsageAnomalyConsumerTests
         // from GetFromJsonAsync throwing on a status the consumer does not recognise.
         var entry = Assert.Single(logger.Entries);
         Assert.Null(entry.Exception);
+    }
+
+    // The 401 branch of the meter lookup. The 404 path above is a data gap - "no such meter" -
+    // and falls through to the meter = null skip. A 401 is a credential wall: every later
+    // message hits the same rejection, so the consumer skips just this message with a warning
+    // that names the M2M credential, and the loop keeps polling so it self-heals once the
+    // credential is fixed rather than burying the cause under "unknown meter".
+    [Fact]
+    public async Task ExecuteAsync_UnauthorizedMeterLookup_LogsTheM2MWarningAndSkips()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+
+        var consumer = new Mock<IConsumer<string, UsageAnomalyDetected>>();
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(Poll(CreateAnomaly(meterId: "MTR-DOES-NOT-EXIST")))
+            .Throws(new OperationCanceledException());
+
+        var logger = new CapturingLogger<UsageAnomalyConsumer>();
+        using var provider = BuildProvider(databaseName);
+        using var service = new UsageAnomalyConsumer(
+            consumer.Object,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            UnauthorizedMeterClient(),
+            logger);
+
+        // The skip is the only thing this loop does for a rejected lookup, so the warning is
+        // the signal - and the loop has nothing left to do after it, which is why waiting here
+        // does not risk cutting the second poll short the way the failure tests have to.
+        await RunUntilAsync(service, () => Task.FromResult(logger.Entries.Count == 1));
+
+        // The template's {Status} renders as the status code's name and {MeterId} as the raw id.
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Exception is null &&
+            e.Message == "account-customer rejected the M2M meter lookup (Unauthorized) - the M2M client " +
+                "credentials are probably unconfigured; skipping the usage anomaly for meter MTR-DOES-NOT-EXIST.");
+
+        // The lookup was rejected, not merely empty: nothing reached the correlator.
+        using var context = ReadContext(databaseName);
+        Assert.Empty(await context.WorkOrders.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken));
+        Assert.Empty(await context.Outages.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken));
     }
 
     // The processor is where the database work happens, and its failure is caught by a catch-all rather

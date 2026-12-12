@@ -325,10 +325,9 @@ internal sealed class GatewayHostBuilder
 }
 
 /// <summary>
-/// The /api/outages surface for an authenticated role that is not a dispatcher. The outage group only
-/// RequireAuthorization()s (Program.cs:94), not a specific role - any valid token reaches it, and the gateway
+/// The /api/outages surface, gated by RequireRole("dispatcher", "admin") on the outage group. The gateway
 /// turns the upstream answer into its own: the collection, a single id that resolves, and the 404 for one
-/// that does not.
+/// that does not. A role outside dispatcher/admin (viewer) is now 403, and the last test pins that.
 /// </summary>
 public sealed class OutageEndpointsTests : IClassFixture<TestWebApplicationFactory>
 {
@@ -350,7 +349,7 @@ public sealed class OutageEndpointsTests : IClassFixture<TestWebApplicationFacto
     };
 
     [Fact]
-    public async Task GetOutages_ReturnsUpstreamOutages_ForAuthenticatedNonDispatcherRole()
+    public async Task GetOutages_ReturnsUpstreamOutages_ForDispatcherRole()
     {
         var main = StubOutage(Guid.NewGuid(), "Main St");
         var oak = StubOutage(Guid.NewGuid(), "Oak Ave");
@@ -366,7 +365,7 @@ public sealed class OutageEndpointsTests : IClassFixture<TestWebApplicationFacto
             };
         });
 
-        var client = host.CreateClient("viewer");
+        var client = host.CreateClient("dispatcher");
         var response = await client.GetAsync("/api/outages", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -393,7 +392,7 @@ public sealed class OutageEndpointsTests : IClassFixture<TestWebApplicationFacto
             };
         });
 
-        var client = host.CreateClient("viewer");
+        var client = host.CreateClient("dispatcher");
         var response = await client.GetAsync($"/api/outages/{outage.Id}", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -409,10 +408,24 @@ public sealed class OutageEndpointsTests : IClassFixture<TestWebApplicationFacto
         // "o is { } ... : Results.NotFound()" branch (Program.cs:97).
         var host = GatewayHostBuilder.Create(_shared, upstream: _ => new HttpResponseMessage(HttpStatusCode.NotFound));
 
-        var client = host.CreateClient("viewer");
+        var client = host.CreateClient("dispatcher");
         var response = await client.GetAsync($"/api/outages/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetOutages_ReturnsForbidden_ForARoleThatIsNotDispatcherOrAdmin()
+    {
+        // The outage group now RequireRole("dispatcher", "admin")s; a viewer is authenticated
+        // but lacks the role, so the gateway answers 403 without ever reaching upstream.
+        var host = GatewayHostBuilder.Create(_shared, upstream: _ => throw new InvalidOperationException(
+            "The outage endpoint must not reach upstream for a role that lacks dispatcher/admin."));
+
+        var client = host.CreateClient("viewer");
+        var response = await client.GetAsync("/api/outages", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 }
 

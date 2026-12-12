@@ -24,7 +24,14 @@ builder.AddGatewayAuthentication(audience: "grid-ops-api");
 builder.Services.AddHttpClient("grid-operations", c => c.BaseAddress = new Uri("http://grid-operations"));
 builder.Services.AddScoped<GridOperationsClient>();
 
-builder.Services.AddHttpClient("census-geocoder", c => c.BaseAddress = new Uri("https://geocoding.geo.census.gov/geocoder/"));
+var censusGeocoderBaseUrl = builder.Configuration[$"{GridOperationsGatewayOptions.SectionName}:CensusGeocoderBaseUrl"];
+if (string.IsNullOrWhiteSpace(censusGeocoderBaseUrl))
+{
+    // The Census geocoder is a real external dependency; an unconfigured deployment keeps working
+    // against the public endpoint instead of pointing at nothing.
+    censusGeocoderBaseUrl = "https://geocoding.geo.census.gov/geocoder/";
+}
+builder.Services.AddHttpClient("census-geocoder", c => c.BaseAddress = new Uri(censusGeocoderBaseUrl));
 builder.Services.AddScoped<CensusGeocoder>();
 
 builder.Services.AddSignalR();
@@ -60,6 +67,12 @@ if (!app.Services.TryValidateStartupOptions<GridOperationsGatewayOptions>())
     return 1;
 }
 
+if (app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+    app.UseHsts();
+}
+
 app.UseCors("GridOpsConsole");
 app.UseAuthentication();
 app.UseAuthorization();
@@ -91,7 +104,7 @@ workOrders.MapPatch("/{id:guid}/status", async (Guid id, UpdateWorkOrderStatusRe
     await resp.Content.CopyToAsync(ctx.Response.Body, ct);
 });
 
-var outages = app.MapGroup("/api/outages").RequireAuthorization();
+var outages = app.MapGroup("/api/outages").RequireAuthorization(policy => policy.RequireRole("dispatcher", "admin"));
 outages.MapGet("", async (GridOperationsClient c, CancellationToken ct) => await c.GetOutagesAsync(ct));
 outages.MapGet("/{id:guid}", async (Guid id, GridOperationsClient c, CancellationToken ct) =>
     await c.GetOutageAsync(id, ct) is { } o ? Results.Ok(o) : Results.NotFound());

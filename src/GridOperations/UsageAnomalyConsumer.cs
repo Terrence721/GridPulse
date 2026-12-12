@@ -59,6 +59,19 @@ public sealed class UsageAnomalyConsumer(
                 {
                     meter = null;
                 }
+                catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    // A 401/403 from the lookup is not a bad meter - it is the M2M credential the
+                    // handler mints (or does not: unconfigured, or rotated out under us) being
+                    // rejected by account-customer. Every later message would hit the same wall,
+                    // so do not fall through the meter = null "unknown meter" path below; skip
+                    // just this message and keep the consumer alive to self-heal once the
+                    // credential is fixed.
+                    logger.LogWarning(
+                        "account-customer rejected the M2M meter lookup ({Status}) - the M2M client credentials are probably unconfigured; skipping the usage anomaly for meter {MeterId}.",
+                        ex.StatusCode, anomaly.MeterId);
+                    continue;
+                }
 
                 if (meter is null)
                 {

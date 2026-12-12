@@ -26,4 +26,16 @@ public sealed class MeterSimulatorOptions
 
     /// <summary>True when running under CI smoke tests. Skips address/account validation so the simulator can start without real data.</summary>
     public bool SmokeTest { get; set; }
+
+    /// <summary>
+    /// Base address of the Census geocoding service the simulator uses to check meter
+    /// addresses against the real world. Empty (the default) means the real Census
+    /// geocoder at its public endpoint, so an unconfigured section keeps working as
+    /// before; a field deployment can point this at an internal proxy or a stub instead.
+    ///
+    /// Deliberately has no validation attributes: this is an optional override, not a
+    /// required one, and the address validator degrades to "skip the check" when the
+    /// call fails, so a misconfigured value can't take the simulation down.
+    /// </summary>
+    public string CensusGeocoderBaseUrl { get; set; } = string.Empty;
 }

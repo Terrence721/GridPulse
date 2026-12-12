@@ -3,8 +3,10 @@
 // spelled out here as well so the file compiles on its own under an IDE language service
 // that evaluates it without those project-wide globals.
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using GridPulse.AccountCustomer;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -45,6 +47,12 @@ public sealed class AccountCustomerTestWebApplicationFactory : WebApplicationFac
         ("AccountSeed__StartingAddress", "100"),
         ("AccountSeed__BuildingsPerSide", "1"),
         ("AccountSeed__NotificationWebhookUrl", "https://example.com/webhook"),
+        // The endpoints are RequireAuthorization(); AddApiAuthentication() keys off
+        // these two Aspire-injected keys to register the JwtBearer handler. Pointing
+        // them at addresses that never resolve is fine - the test host below swaps the
+        // default schemes for TestAuthHandler, so no token is ever fetched or validated.
+        ("services__identity__http__0", "http://localhost:5000"),
+        ("services__identity__https__0", "https://localhost:5001"),
         ("ASPNET" + "CORE_ENVIRONMENT", "Testing")
     ];
 
@@ -84,7 +92,37 @@ public sealed class AccountCustomerTestWebApplicationFactory : WebApplicationFac
 
             services.AddDbContext<AccountCustomerDbContext>(options =>
                 options.UseInMemoryDatabase(InMemoryDatabaseName));
+
+            // AddApiAuthentication() registered a JwtBearer handler under the scheme
+            // "Bearer" (SuppliedSettings above supply its two authority keys). Register the
+            // test handler under its own name - "Bearer" is already taken, and
+            // AuthenticationOptions.AddScheme rejects a duplicate - and point the
+            // default/challenge schemes at it. A request then carries a role in place of a
+            // token: "Bearer dispatcher" authenticates as the dispatcher role.
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
+                options.DefaultScheme = TestAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
         });
+    }
+
+    // Every endpoint sits behind RequireAuthorization(), and the fake "Test" handler
+    // names the role the bearer value carries. Hand out clients that already carry the
+    // dispatcher role by default, so the existing call sites keep their shape.
+    public new HttpClient CreateClient()
+    {
+        var client = base.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "dispatcher");
+        return client;
+    }
+
+    // The bearer-less sibling: the pin tests that watch the 401 path get this instead.
+    public HttpClient CreateAnonymousClient()
+    {
+        return base.CreateClient();
     }
 }
 
@@ -336,5 +374,29 @@ public class AccountCustomerEndpointsTests : IClassFixture<AccountCustomerTestWe
         var meter = await response.Content.ReadFromJsonAsync<Meter>(TestContext.Current.CancellationToken);
         Assert.NotNull(meter);
         Assert.NotEqual(account.Id, meter!.AccountId);
+    }
+
+    // The audit-item (a) work wired every /accounts and /meters route behind
+    // RequireAuthorization(). Pin the fail-closed path: with no bearer token at all, the 401
+    // challenge has to win over the route's own 404 semantics - an unknown account id is
+    // unreachable without authentication.
+    [Theory]
+    [InlineData("/accounts")]
+    [InlineData("/meters")]
+    public async Task Anonymous_Request_ReturnsUnauthorized(string route)
+    {
+        var client = _factory.CreateAnonymousClient();
+
+        var response = await client.GetAsync(route, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Anonymous_UnknownAccountId_ReturnsUnauthorizedRatherThanNotFound()
+    {
+        var client = _factory.CreateAnonymousClient();
+
+        var response = await client.GetAsync($"/accounts/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 }

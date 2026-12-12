@@ -30,4 +30,10 @@ public static class SecretPlaceholders
     /// Identity as <c>SmokeTestClient:Secret</c>.
     /// </summary>
     public const string IdentitySmokeTestClientSecret = "smoke-test-client-secret";
+
+    /// <summary>
+    /// Fallback for the AppHost <c>m2m-client-secret</c> parameter, which reaches Identity as
+    /// <c>M2MClient:Secret</c>.
+    /// </summary>
+    public const string IdentityM2MClientSecret = "m2m-client-secret";
 }

@@ -85,19 +85,25 @@ var notificationWebhookUrl = builder.AddParameter("notification-webhook-url", ()
 var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => SecretPlaceholders.StripeSecretKey, secret: true);
 var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => SecretPlaceholders.StripeWebhookSigningSecret, secret: true);
 var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => SecretPlaceholders.IdentitySmokeTestClientSecret, secret: true);
+var m2mClientSecret = builder.AddParameter("m2m-client-secret", () => SecretPlaceholders.IdentityM2MClientSecret, secret: true);
+
+// Declared before account-customer so it can wait on Identity (account-customer's
+// endpoints now require the bearer token that only Identity can mint).
+var identity = builder.AddDotnetProject("identity", "../Identity/GridPulse.Identity.csproj")
+    .WithHttpHealthCheck(path: "/health", endpointName: "http")
+    .WithEnvironment("SmokeTestClient__Secret", identitySmokeTestClientSecret)
+    .WithEnvironment("M2MClient__Secret", m2mClientSecret);
 
 var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
     .WithReference(accountsDb)
     .WaitFor(accountsDb)
+    .WithReference(identity)
+    .WaitFor(identity)
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("AccountSeed__StreetName", streetName)
     .WithEnvironment("AccountSeed__StartingAddress", startingAddress)
     .WithEnvironment("AccountSeed__BuildingsPerSide", buildingsPerSide)
     .WithEnvironment("AccountSeed__NotificationWebhookUrl", notificationWebhookUrl);
-
-var identity = builder.AddDotnetProject("identity", "../Identity/GridPulse.Identity.csproj")
-    .WithHttpHealthCheck(path: "/health", endpointName: "http")
-    .WithEnvironment("SmokeTestClient__Secret", identitySmokeTestClientSecret);
 
 builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
     .WithReference(gridpulseDb)
@@ -106,6 +112,8 @@ builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.Usa
     .WaitFor(kafka)
     .WithReference(schemaRegistry.GetEndpoint("http"))
     .WaitFor(schemaRegistry)
+    .WithReference(identity)
+    .WaitFor(identity)
     .WithHttpHealthCheck(path: "/health", endpointName: "http");
 
 builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj")
@@ -128,7 +136,12 @@ var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperati
     .WaitFor(schemaRegistry)
     .WithReference(accountCustomer)
     .WaitFor(accountCustomer)
+    .WithReference(identity)
+    .WaitFor(identity)
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
+    // The M2M client-credentials token GridOperations' account-customer meter lookups use;
+    // the handler treats a missing value as disabled and passes requests through.
+    .WithEnvironment("M2MClient__Secret", m2mClientSecret)
     // Seed one geocodable work order on the demo block at startup so the console's
     // work-order map button always has a row to drive. The seeder is idempotent, and
     // the hazard type is a non-SuspectedOutage field report, which the correlation
@@ -159,6 +172,11 @@ builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSi
     .WaitFor(schemaRegistry)
     .WithReference(accountCustomer)
     .WaitFor(accountCustomer)
+    .WithReference(identity)
+    .WaitFor(identity)
+    // The M2M client-credentials token MeterSimulator's account-customer lookups use;
+    // the handler treats a missing value as disabled and passes requests through.
+    .WithEnvironment("M2MClient__Secret", m2mClientSecret)
     .WithEnvironment("MeterSimulator__StreetName", streetName)
     .WithEnvironment("MeterSimulator__StartingAddress", startingAddress)
     .WithEnvironment("MeterSimulator__BuildingsPerSide", buildingsPerSide)
