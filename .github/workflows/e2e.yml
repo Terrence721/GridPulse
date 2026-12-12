@@ -75,25 +75,31 @@ jobs:
         run: |
           dotnet build src/AppHost -c Release
           # Start AppHost as background process
-          dotnet run --project src/AppHost -c Release > e2e/test-results/apphost.log 2>&1 &
+          dotnet run --project src/AppHost -c Release --no-build > e2e/apphost.log 2>&1 &
           APPHOST_PID=$!
+          echo "APPHOST_PID=$APPHOST_PID" >> "$GITHUB_ENV"
           echo "AppHost PID: $APPHOST_PID"
 
       - name: Wait for console to be ready
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: |
-          MAX_WAIT=300000
-          ELAPSED=0
-          while [ $ELAPSED -lt $MAX_WAIT ]; do
-            if curl -s -o /dev/null -w '' -f http://localhost:5107/weatherforecast; then
+          MAX_WAIT=300
+          SECONDS=0
+          while [ "$SECONDS" -lt "$MAX_WAIT" ]; do
+            if ! kill -0 "$APPHOST_PID" 2>/dev/null; then
+              echo "AppHost exited before the console became ready"
+              cat e2e/apphost.log
+              exit 1
+            fi
+            if curl -s -o /dev/null -f --max-time 5 http://localhost:5107/; then
               echo "Console is healthy at http://localhost:5107"
               exit 0
             fi
             sleep 5
-            ELAPSED=$((ELAPSED + 5))
-            echo "Waiting for console... $ELAPSED/$MAX_WAIT seconds"
+            echo "Waiting for console... $SECONDS/$MAX_WAIT seconds"
           done
-          echo "WARNING: Console not reachable within timeout"
+          echo "Console not reachable within $MAX_WAIT seconds"
+          cat e2e/apphost.log
           exit 1
 
       - name: Run Playwright E2E tests
@@ -116,5 +122,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: e2e/test-results/
+          path: |
+            e2e/test-results/
+            e2e/apphost.log
           retention-days: 30
