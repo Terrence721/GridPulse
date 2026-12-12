@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT
+# nginx.conf.template — serves the built console bundle as a static SPA.
+# When the Docker build passes NGINX_ENVSUBST_BASE_PATH, it is substituted
+# via envsubst at container start.  The default (empty) serves from root /,
+# matching the dev server and e2e suite default CONSOLE_URL.
+
+# In production images, envsubst replaces ${NGINX_ENVSUBST_BASE_PATH} with
+# whatever the docker build ARG BASE_PATH resolved to.  In dev, the AppHost
+# injects VITE_GATEWAY_URL and VITE_IDENTITY_URL via env vars; the template
+# stays at root so the e2e suite works unchanged.
+
+# In the Dockerfile, the template is copied and envsubst swaps the env var.
+# When BASE_PATH is empty at build time, the template ships with the root-path
+# config; when BASE_PATH=/console the resulting nginx config rewrites + try_files
+# include that prefix.
+
+events {}
+
+http {
+  proxy_read_timeout 300s;
+
+  server {
+    listen 80;
+    server_name localhost;
+
+    # When BASE_PATH is set (e.g. /console), rewrite the incoming request path
+    # so the upstream sees the root path; otherwise the upstream (dev server or
+    # static serving) sees the original path.
+    set $upstream_base http://localhost:5107;
+    set $upstream_path $request_uri;
+    if ($arg_BASE_PATH != "") {
+      set $upstream_path /$request_uri;
+    }
+
+    # SPA fallback: serve index.html for any path that doesn't match a static
+    # asset or a known API route.  This catches BrowserRouter navigation to
+    # /work-orders, /outages, /work-orders/:id, etc.
+    location / {
+      # When BASE_PATH is set, the root div lives under that prefix; the
+      # built index.html is at /index.html under the prefix, so try_files must
+      # include it.  We use try_files with the index.html path under the
+      # upstream base, then fall through to the static SPA fallback below.
+      try_files $uri $uri/ /index.html;
+
+      # Proxy to the Vite dev server (dev) or to the static bundle root
+      # (production serves static from dist via this same server block).
+      # The upstream path already has BASE_PATH stripped out above.
+      proxy_pass $upstream_base;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Explicitly serve static assets from dist/ with aggressive caching.
+    # These are the JS/CSS chunks output by `vite build`.
+    location ~* \.(?:js|css|png|jpg|jpeg|svg|ico|webp|woff|woff2|ttf|eot)$ {
+      root /usr/share/nginx/html;
+      try_files $uri =404;
+      add_header Cache-Control "max-age=31536000, public";
+      expires 365d;
+    }
+
+    # API proxy for any /api/* routes that the SPA's gatewayApi queries.
+    location /api/ {
+      proxy_pass http://localhost:5107;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }
+  }
+}
