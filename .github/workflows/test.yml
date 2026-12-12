@@ -136,6 +136,14 @@ jobs:
         # full release cycle.
         run: yarn npm audit --all --severity high
 
+      - name: Build workspaces
+        # Ensure the production bundles build successfully so CI verifies the
+        # "production path" audit items. The notification-service build excludes
+        # test files; the console build produces dist/ served by Docker/nginx.
+        run: |
+          yarn workspace notification-service build
+          yarn workspace grid-ops-console build
+
       - name: Run tests
         # Every JS workspace that has a test script: the notification service
         # and the grid-ops console (frontend test runner + Testing Library over the outage

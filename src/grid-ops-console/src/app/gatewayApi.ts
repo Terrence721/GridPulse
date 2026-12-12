@@ -50,7 +50,11 @@ export interface GeocodeAddress {
 export const gatewayApi = createApi({
   reducerPath: 'gatewayApi',
   baseQuery: fetchBaseQuery({
-    baseUrl: import.meta.env.VITE_GATEWAY_URL,
+    // The Aspire AppHost injects VITE_GATEWAY_URL for the dev server, but the
+    // console must not crash on a host that omits it (or on `vite preview`
+    // with no build-time env file): fall back to the gateway's dev-server
+    // address instead of building requests against `undefined`.
+    baseUrl: import.meta.env.VITE_GATEWAY_URL || 'http://localhost:5106',
     prepareHeaders: (headers) => {
       const token = getAccessToken()
       if (token) {
