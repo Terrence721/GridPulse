@@ -22,6 +22,8 @@ describe('RequireRole', () => {
 
   it('renders Outlet when the user has the required role', () => {
     mockUseAuth.mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
       user: { profile: { role: 'dispatcher' } },
     })
 

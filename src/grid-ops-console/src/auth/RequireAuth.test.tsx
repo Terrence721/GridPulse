@@ -18,7 +18,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
     ...actual,
     useNavigate: () => navigate,
     useLocation: () => mockUseLocation(),
-    Outlet: () => <div id="outlet-placeholder">Outlet content</div>,
+    Outlet: () => <div data-testid="role-outlet" id="outlet-placeholder">Outlet content</div>,
     Link: ({ to, children }: any) => <a href={to}>{children}</a>,
   }
 })
@@ -101,7 +101,10 @@ describe('RequireAuth', () => {
     mockUseAuth.mockReturnValue({ isLoading: false, isAuthenticated: false, error: null, signinRedirect })
     mockUseLocation.mockReturnValue({ pathname: '/work-orders/new' })
 
-    render(<RequireRole role="dispatcher" />)
+    // The redirect belongs to the auth gate: in App.tsx RequireRole is nested
+    // inside RequireAuth, so while unauthenticated RequireAuth renders the
+    // redirect and the role gate never mounts.
+    render(<RequireAuth />)
 
     expect(signinRedirect).toHaveBeenCalledWith({ state: '/work-orders/new' })
     expect(screen.queryByText('Redirecting to login...')).toBeInTheDocument()
