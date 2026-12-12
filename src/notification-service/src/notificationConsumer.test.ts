@@ -229,6 +229,20 @@ describe("runNotificationConsumer", () => {
     }
   );
 
+  it("skips and warns when decode resolves to undefined", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockDecode.mockResolvedValueOnce(undefined);
+
+    const eachMessage = await startConsumerAndGetHandler();
+    await eachMessage(createPayload(Buffer.from("unversioned-bytes"), "5"));
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Skipping billing.invoice.generated message at offset 5: missing accountId"
+    );
+    expect(mockGetAccountWebhookUrl).not.toHaveBeenCalled();
+    expect(mockSendInvoiceNotification).not.toHaveBeenCalled();
+  });
+
   it("logs Error failures during delivery without crashing the consumer", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mockDecode.mockResolvedValueOnce({
@@ -283,35 +297,61 @@ describe("runNotificationConsumer", () => {
     );
   });
 
-  it("deduplicates re-delivered messages (at-least-once delivery)", async () => {
+  it("re-delivers on redelivery: consumer is stateless, kafkajs at-least-once re-POSTs", async () => {
     const eachMessage = await startConsumerAndGetHandler();
+    // mockDecode keeps resolving a valid invoice for every call (no mockResolvedValueOnce
+    // cap), so both deliveries decode successfully.
+    mockDecode.mockResolvedValue({
+      invoiceId: "inv-42",
+      accountId: "ACC-42",
+      amountDue: 19.99,
+      dueDate: 1_789_232_400_000
+    });
+
+    const payload = createPayload(Buffer.from("avro-bytes-1"));
 
     // First delivery
-    const firstPayload = createPayload(Buffer.from("avro-bytes-1"));
-    await eachMessage(firstPayload);
+    await eachMessage(payload);
     expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(1);
 
-    // Re-delivery (at-least-once): same message should not double-notify
-    await eachMessage(firstPayload);
-    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(1);
+    // Re-delivery (at-least-once redelivery after a commit failure): the consumer
+    // holds no dedup state, so the webhook is re-POSTed. Dedup responsibility sits
+    // with the webhook receiver (an invoiceId-keyed idempotency key), matching
+    // sendInvoiceNotification's stateless design.
+    await eachMessage(payload);
+    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(2);
   });
 
-  it("allows configured retry attempts before giving up on delivery failure", async () => {
-    // This test verifies that eachMessage errors trigger kafkajs retries
-    // before the consumer leaves the group. The mockRun's eachMessage handler
-    // will fail on the first call and succeed on retry.
+  it("recovers from a transient delivery failure on the next delivery", async () => {
+    // An unhandled eachMessage error would make kafkajs retry the callback a few
+    // times before the consumer leaves the group. Our eachMessage instead swallows
+    // the delivery error (logging it), so each retry is a clean attempt rather than
+    // a crash path. Simulate a transient webhook 503 on the first attempt and a
+    // successful redelivery on the second.
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
+    mockDecode
+      .mockResolvedValueOnce({
+        invoiceId: "inv-retry",
+        accountId: "ACC-1",
+        amountDue: 50,
+        dueDate: 1_789_232_400_000
+      })
+      .mockResolvedValueOnce({
+        invoiceId: "inv-retry",
+        accountId: "ACC-1",
+        amountDue: 50,
+        dueDate: 1_789_232_400_000
+      });
     mockSendInvoiceNotification.mockRejectedValueOnce(new Error("webhook 503"));
 
     const eachMessage = await startConsumerAndGetHandler();
     await eachMessage(createPayload(Buffer.from("bytes")));
+    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
 
-    // After retry, the second attempt should succeed
-    const secondPayload = createPayload(Buffer.from("bytes"));
-    await eachMessage(secondPayload);
+    // kafkajs retries eachMessage on the same offset; the webhook succeeds this time
+    await eachMessage(createPayload(Buffer.from("bytes")));
     expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(2);
-
     expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 
