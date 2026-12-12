@@ -66,4 +66,44 @@ public static class GatewayExtensions
 
         return builder;
     }
+
+    // The tolerant sibling of AddGatewayAuthentication for services that front their own
+    // data endpoints (AccountCustomer, UsageAggregation) rather than proxy a browser:
+    // when no Identity endpoint was injected - a standalone launch, a test host, or an
+    // Aspire project wired without WithReference(identity) - it registers authentication
+    // with no schemes instead of throwing. UseAuthentication() still builds (a zero-scheme
+    // host authenticates to an empty principal), and RequireAuthorization() endpoints fail
+    // closed with 401 instead of the host crashing at Build.
+    public static TBuilder AddApiAuthentication<TBuilder>(this TBuilder builder, string audience)
+        where TBuilder : IHostApplicationBuilder
+    {
+        var httpAuthority = builder.Configuration["services:identity:http:0"];
+        var httpsAuthority = builder.Configuration["services:identity:https:0"];
+
+        if (!string.IsNullOrEmpty(httpAuthority) || !string.IsNullOrEmpty(httpsAuthority))
+        {
+            // As with AddGatewayAuthentication, accept either identity endpoint as an issuer:
+            // a token minted over the HTTPS endpoint carries the https:// issuer, so both
+            // authorities are accepted rather than picking one and rejecting the other's.
+            var authority = httpAuthority is not null ? httpAuthority : httpsAuthority;
+            string[] issuers = [.. new[] { httpAuthority, httpsAuthority }.OfType<string>()];
+
+            builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+                .AddJwtBearer(options =>
+                {
+                    options.Authority = authority;
+                    options.Audience = audience;
+                    options.RequireHttpsMetadata = false; // dev-only container network; revisit before any real deployment
+                    options.TokenValidationParameters.ValidIssuers = issuers;
+                });
+        }
+        else
+        {
+            builder.Services.AddAuthentication();
+        }
+
+        builder.Services.AddAuthorization();
+
+        return builder;
+    }
 }

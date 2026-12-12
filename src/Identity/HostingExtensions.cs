@@ -82,6 +82,13 @@ internal static class HostingExtensions
         app.UseStaticFiles();
         app.UseRouting();
         app.UseIdentityServer();
+
+        if (app.Environment.IsProduction())
+        {
+            app.UseHttpsRedirection();
+            app.UseHsts();
+        }
+
         app.UseAuthorization();
         
         app.MapRazorPages()

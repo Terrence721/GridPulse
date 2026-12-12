@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Xml.Linq;
 using GridPulse.UsageAggregation;
 using GridPulse.UsageAggregation.Espi;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -29,6 +31,12 @@ public sealed class UsageAggregationTestWebApplicationFactory : WebApplicationFa
     [
         ("services__schema-registry__http__0", "http://localhost:8081"),
         ("ConnectionStrings__kafka", "localhost:9092"),
+        // The endpoints are RequireAuthorization(); AddApiAuthentication() keys off
+        // these two Aspire-injected keys to register the JwtBearer handler. Pointing
+        // them at addresses that never resolve is fine - the test host below swaps the
+        // default schemes for TestAuthHandler, so no token is ever fetched or validated.
+        ("services__identity__http__0", "http://localhost:5000"),
+        ("services__identity__https__0", "https://localhost:5001"),
         ("ASPNET" + "CORE_ENVIRONMENT", "Testing")
     ];
 
@@ -82,7 +90,37 @@ public sealed class UsageAggregationTestWebApplicationFactory : WebApplicationFa
             {
                 services.Remove(detectorDescriptor);
             }
+
+            // AddApiAuthentication() registered a JwtBearer handler under the scheme
+            // "Bearer" (SuppliedSettings above supply its two authority keys). Register the
+            // test handler under its own name - "Bearer" is already taken, and
+            // AuthenticationOptions.AddScheme rejects a duplicate - and point the
+            // default/challenge schemes at it. A request then carries a role in place of a
+            // token: "Bearer dispatcher" authenticates as the dispatcher role.
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
+                options.DefaultScheme = TestAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
         });
+    }
+
+    // Every endpoint sits behind RequireAuthorization(), and the fake "Test" handler
+    // names the role the bearer value carries. Hand out clients that already carry the
+    // dispatcher role by default, so the existing call sites keep their shape.
+    public new HttpClient CreateClient()
+    {
+        var client = base.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "dispatcher");
+        return client;
+    }
+
+    // The bearer-less sibling: the pin tests that watch the 401 path get this instead.
+    public HttpClient CreateAnonymousClient()
+    {
+        return base.CreateClient();
     }
 
     // The endpoints read HourlyUsages straight from the database, so give them one
@@ -107,39 +145,39 @@ public sealed class UsageAggregationTestWebApplicationFactory : WebApplicationFa
 
     public sealed record SeededWindow(string AccountId, DateTimeOffset Anchor);
 
-    // Seeds a run of consecutive hourly rows under a fresh account id, so a test can assert the exact
-    // set of readings IntervalBlock returns: nothing else in the shared database shares that account,
-    // and the account's rows are the only ones the route's `AccountId ==` filter can pick up.
-    //
-    // The anchor comes back normalized to offset zero and whole seconds. The published-min/max bounds
-    // reach the query as DateTimeOffset.FromUnixTimeSeconds(...), which has offset zero, and EF's
-    // InMemory provider compares DateTimeOffset by offset as well as by instant - a row kept at the
-    // machine's local offset would fall on the far side of a boundary for reasons that have nothing to
-    // do with the filter. Whole seconds likewise: ToUnixTimeSeconds truncates, so a sub-second anchor
-    // would make the boundary a hair off from the row it is meant to touch.
-    public SeededWindow SeedHourlyUsageWindow(double[] kwhValues, string? accountId = null)
+// Seeds a run of consecutive hourly rows under a fresh account id, so a test can assert the exact
+// set of readings IntervalBlock returns: nothing else in the shared database shares that account,
+// and the account's rows are the only ones the route's `AccountId ==` filter can pick up.
+//
+// The anchor comes back normalized to offset zero and whole seconds. The published-min/max bounds
+// reach the query as DateTimeOffset.FromUnixTimeSeconds(...), which has offset zero, and EF's
+// InMemory provider compares DateTimeOffset by offset as well as by instant - a row kept at the
+// machine's local offset would fall on the far side of a boundary for reasons that have nothing to
+// do with the filter. Whole seconds likewise: ToUnixTimeSeconds truncates, so a sub-second anchor
+// would make the boundary a hair off from the row it is meant to touch.
+public SeededWindow SeedHourlyUsageWindow(double[] kwhValues, string? accountId = null)
+{
+    accountId ??= $"espi-window-{Guid.NewGuid():N}";
+    var anchor = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+    using var scope = Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<UsageAggregationDbContext>();
+    for (var i = 0; i < kwhValues.Length; i++)
     {
-        accountId ??= $"espi-window-{Guid.NewGuid():N}";
-        var anchor = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-
-        using var scope = Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<UsageAggregationDbContext>();
-        for (var i = 0; i < kwhValues.Length; i++)
+        var periodStart = anchor.AddHours(i);
+        db.HourlyUsages.Add(new HourlyUsage
         {
-            var periodStart = anchor.AddHours(i);
-            db.HourlyUsages.Add(new HourlyUsage
-            {
-                Id = Guid.NewGuid(),
-                AccountId = accountId,
-                PeriodStart = periodStart,
-                PeriodEnd = periodStart.AddHours(1),
-                TotalKwh = kwhValues[i]
-            });
-        }
-        db.SaveChanges();
-
-        return new SeededWindow(accountId, anchor);
+            Id = Guid.NewGuid(),
+            AccountId = accountId,
+            PeriodStart = periodStart,
+            PeriodEnd = periodStart.AddHours(1),
+            TotalKwh = kwhValues[i]
+        });
     }
+    db.SaveChanges();
+
+    return new SeededWindow(accountId, anchor);
+}
 }
 
 public class UsageAggregationEndpointsTests : IClassFixture<UsageAggregationTestWebApplicationFactory>
@@ -409,5 +447,20 @@ public class UsageAggregationEndpointsTests : IClassFixture<UsageAggregationTest
 
         Assert.Contains($"urn:gridpulse:usage-point:{named.AccountId}", ids);
         Assert.DoesNotContain("urn:gridpulse:usage-point:", ids);
+    }
+
+    // The audit-item (a) work wired the ESPI routes behind RequireAuthorization(). Pin the
+    // fail-closed path: with no bearer token at all, the 401 challenge has to win over the
+    // route's own 404 semantics - an unknown account id is unreachable without
+    // authentication.
+    [Theory]
+    [InlineData("/espi/1_1/resource/UsagePoint")]
+    [InlineData("/espi/1_1/resource/UsagePoint/does-not-exist")]
+    public async Task Anonymous_Request_ReturnsUnauthorized(string route)
+    {
+        var client = _factory.CreateAnonymousClient();
+
+        var response = await client.GetAsync(route, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 }

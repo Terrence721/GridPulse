@@ -8,8 +8,21 @@ builder.AddNpgsqlDbContext<AccountCustomerDbContext>("accountsdb", settings => s
 builder.AddValidatedOptions<AccountSeedOptions>(AccountSeedOptions.SectionName);
 builder.Services.AddSingleton<CityBlockMeterIdFactory>();
 builder.Services.AddScoped<AccountSeeder>();
+// JWT validation for the bearer tokens the gateway (and M2M callers) hand these endpoints.
+// Tolerant on purpose: a launch without an injected Identity endpoint still builds, and its
+// protected endpoints fail closed with 401.
+builder.AddApiAuthentication(audience: "grid-ops-api");
 
 var app = builder.Build();
+
+if (app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+    app.UseHsts();
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapDefaultEndpoints();
 
 if (!app.Services.TryValidateStartupOptions<AccountSeedOptions>())
@@ -31,7 +44,13 @@ using (var scope = app.Services.CreateScope())
     await seeder.SeedAsync(CancellationToken.None);
 }
 
-app.MapPost("/accounts", async (CreateAccountRequest request, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+// The data endpoints are protected by RequireAuthorization(): a valid bearer token (the
+// gateway's tokens, or the grid-ops-m2m client-credentials token) is required. The auth
+// middleware above is what turns a missing token into a 401.
+var accounts = app.MapGroup("/accounts").RequireAuthorization();
+var meters = app.MapGroup("/meters").RequireAuthorization();
+
+accounts.MapPost("", async (CreateAccountRequest request, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
 {
     var account = new Account { Id = Guid.NewGuid(), ContactWebhookUrl = request.ContactWebhookUrl };
     db.Accounts.Add(account);
@@ -39,13 +58,13 @@ app.MapPost("/accounts", async (CreateAccountRequest request, AccountCustomerDbC
     return Results.Created($"/accounts/{account.Id}", account);
 });
 
-app.MapGet("/accounts", async (AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+accounts.MapGet("", async (AccountCustomerDbContext db, CancellationToken cancellationToken) =>
     await db.Accounts.ToListAsync(cancellationToken));
 
-app.MapGet("/accounts/{id:guid}", async (Guid id, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+accounts.MapGet("/{id:guid}", async (Guid id, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
     await db.Accounts.FindAsync([id], cancellationToken) is { } account ? Results.Ok(account) : Results.NotFound());
 
-app.MapPut("/accounts/{id:guid}", async (Guid id, CreateAccountRequest request, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+accounts.MapPut("/{id:guid}", async (Guid id, CreateAccountRequest request, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
 {
     var account = await db.Accounts.FindAsync([id], cancellationToken);
     if (account is null)
@@ -58,7 +77,7 @@ app.MapPut("/accounts/{id:guid}", async (Guid id, CreateAccountRequest request, 
     return Results.Ok(account);
 });
 
-app.MapDelete("/accounts/{id:guid}", async (Guid id, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+accounts.MapDelete("/{id:guid}", async (Guid id, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
 {
     var account = await db.Accounts.FindAsync([id], cancellationToken);
     if (account is null)
@@ -71,7 +90,7 @@ app.MapDelete("/accounts/{id:guid}", async (Guid id, AccountCustomerDbContext db
     return Results.NoContent();
 });
 
-app.MapPost("/meters", async (RegisterMeterRequest request, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+meters.MapPost("", async (RegisterMeterRequest request, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
 {
     var accountExists = await db.Accounts.AnyAsync(a => a.Id == request.AccountId, cancellationToken);
     if (!accountExists)
@@ -85,13 +104,13 @@ app.MapPost("/meters", async (RegisterMeterRequest request, AccountCustomerDbCon
     return Results.Created($"/meters/{meter.MeterId}", meter);
 });
 
-app.MapGet("/meters", async (AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+meters.MapGet("", async (AccountCustomerDbContext db, CancellationToken cancellationToken) =>
     await db.Meters.ToListAsync(cancellationToken));
 
-app.MapGet("/meters/{meterId}", async (string meterId, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+meters.MapGet("/{meterId}", async (string meterId, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
     await db.Meters.FindAsync([meterId], cancellationToken) is { } meter ? Results.Ok(meter) : Results.NotFound());
 
-app.MapDelete("/meters/{meterId}", async (string meterId, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
+meters.MapDelete("/{meterId}", async (string meterId, AccountCustomerDbContext db, CancellationToken cancellationToken) =>
 {
     var meter = await db.Meters.FindAsync([meterId], cancellationToken);
     if (meter is null)

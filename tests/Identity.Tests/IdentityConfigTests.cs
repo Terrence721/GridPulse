@@ -13,6 +13,8 @@ public sealed class IdentityConfigTests
 {
     private const string ProbeSecret = "probe-secret";
 
+    private const string M2MProbeSecret = "m2m-probe-secret";
+
     [Fact]
     public void Clients_SecretMissing_ThrowsNamingTheConfigurationKey()
     {
@@ -31,6 +33,56 @@ public sealed class IdentityConfigTests
 
         var clients = Config.Clients(configuration).ToList();
         Assert.Equal(2, clients.Count);
+    }
+
+    // M2MClient:Secret is optional: a configuration without it keeps exactly today's two-client set
+    // (the test hosts and standalone launches depend on that), so this pins the "absent" branch.
+    [Fact]
+    public void Clients_M2MSecretMissing_OmitsTheM2MClient()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["SmokeTestClient:Secret"] = ProbeSecret })
+            .Build();
+
+        var clients = Config.Clients(configuration).ToList();
+        Assert.Equal(2, clients.Count);
+        Assert.DoesNotContain(clients, c => c.ClientId == "grid-ops-m2m");
+    }
+
+    [Fact]
+    public void Clients_BothSecretsConfigured_ReturnsTheM2MClientAsTheThird()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SmokeTestClient:Secret"] = ProbeSecret,
+                ["M2MClient:Secret"] = M2MProbeSecret,
+            })
+            .Build();
+
+        var clients = Config.Clients(configuration).ToList();
+        Assert.Equal(3, clients.Count);
+        Assert.Contains(clients, c => c.ClientId == "grid-ops-m2m");
+    }
+
+    [Fact]
+    public void M2MClient_IsClientCredentialsHashingTheConfiguredSecret()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SmokeTestClient:Secret"] = ProbeSecret,
+                ["M2MClient:Secret"] = M2MProbeSecret,
+            })
+            .Build();
+
+        var client = Assert.Single(Config.Clients(configuration), c => c.ClientId == "grid-ops-m2m");
+
+        Assert.Equal(["client_credentials"], client.AllowedGrantTypes.ToArray());
+        Assert.Equal(["grid-ops-api"], client.AllowedScopes.ToArray());
+
+        var stored = Assert.Single(client.ClientSecrets);
+        Assert.Equal(M2MProbeSecret.Sha256(), stored.Value);
     }
 
     [Fact]

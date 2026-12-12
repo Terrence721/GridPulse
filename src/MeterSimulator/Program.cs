@@ -26,14 +26,29 @@ builder.AddKafkaProducer<string, MeterReadingRaw>("kafka", settings => settings.
     var schemaRegistry = sp.GetRequiredService<ISchemaRegistryClient>();
     producerBuilder.SetValueSerializer(new AvroSerializer<MeterReadingRaw>(schemaRegistry).AsSyncOverAsync());
 });
+var censusGeocoderBaseUrl = builder.Configuration[$"{MeterSimulatorOptions.SectionName}:CensusGeocoderBaseUrl"];
+if (string.IsNullOrWhiteSpace(censusGeocoderBaseUrl))
+{
+    // The Census geocoder is a real external dependency; an unconfigured deployment keeps working
+    // against the public endpoint instead of pointing at nothing.
+    censusGeocoderBaseUrl = "https://geocoding.geo.census.gov/geocoder/";
+}
 builder.Services.AddHttpClient("census-geocoder", client =>
 {
-    client.BaseAddress = new Uri("https://geocoding.geo.census.gov/geocoder/");
+    client.BaseAddress = new Uri(censusGeocoderBaseUrl);
 });
 builder.Services.AddHttpClient("account-customer", client =>
 {
     client.BaseAddress = new Uri("http://account-customer");
-});
+})
+// account-customer's /meters now requires a bearer token. The handler mints and caches the
+// grid-ops-m2m client-credentials token from Identity and attaches it to every outgoing
+// request. When M2MClient:Secret (or the injected Identity endpoint) is absent - the test
+// hosts and standalone launches - it is a pure pass-through and nothing changes.
+.ConfigurePrimaryHttpMessageHandler(() => new M2MClientCredentialsHandler(
+    authority: builder.Configuration["services:identity:https:0"] ?? builder.Configuration["services:identity:http:0"],
+    clientId: "grid-ops-m2m",
+    clientSecret: builder.Configuration["M2MClient:Secret"]));
 builder.Services.AddHostedService<Worker>();
 
 var host = builder.Build();

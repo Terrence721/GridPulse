@@ -50,8 +50,21 @@ builder.Services.AddSingleton<IUsageAnomalyPublisher, UsageAnomalyPublisher>();
 
 builder.Services.AddHostedService<MeterReadingConsumer>();
 builder.Services.AddHostedService<UsageAnomalyDetector>();
+// JWT validation for the ESPI endpoints. Tolerant on purpose: a launch without an
+// injected Identity endpoint still builds, and its protected endpoints fail closed
+// with 401.
+builder.AddApiAuthentication(audience: "grid-ops-api");
 
 var app = builder.Build();
+
+if (app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+    app.UseHsts();
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapDefaultEndpoints();
 
 if (!app.Services.TryValidateStartupOptions<UsageAnomalyOptions>())
@@ -70,7 +83,12 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint", async (UsageAggregationDbContext db, HttpRequest request) =>
+// The ESPI endpoints are protected by RequireAuthorization(): a valid bearer token (the
+// gateway's tokens, or the grid-ops-m2m client-credentials token) is required. The auth
+// middleware above is what turns a missing token into a 401.
+var espis = app.MapGroup(EspiConstants.RoutePrefix).RequireAuthorization();
+
+espis.MapGet("/UsagePoint", async (UsageAggregationDbContext db, HttpRequest request) =>
 {
     var accountIds = await db.HourlyUsages.Where(u => u.AccountId != "").Select(u => u.AccountId).Distinct().ToListAsync();
     var baseUrl = $"{request.Scheme}://{request.Host}";
@@ -78,7 +96,7 @@ app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint", async (UsageAggregationDbC
     return Results.Text(xml, EspiConstants.AtomContentType);
 });
 
-app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}", async (string accountId, UsageAggregationDbContext db, HttpRequest request) =>
+espis.MapGet("/UsagePoint/{accountId}", async (string accountId, UsageAggregationDbContext db, HttpRequest request) =>
 {
     if (!await db.HourlyUsages.AnyAsync(u => u.AccountId == accountId)) { return Results.NotFound(); }
     var baseUrl = $"{request.Scheme}://{request.Host}";
@@ -86,7 +104,7 @@ app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}", async (string 
     return Results.Text(xml, EspiConstants.AtomContentType);
 });
 
-app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}/MeterReading", async (string accountId, UsageAggregationDbContext db, HttpRequest request) =>
+espis.MapGet("/UsagePoint/{accountId}/MeterReading", async (string accountId, UsageAggregationDbContext db, HttpRequest request) =>
 {
     if (!await db.HourlyUsages.AnyAsync(u => u.AccountId == accountId)) { return Results.NotFound(); }
     var baseUrl = $"{request.Scheme}://{request.Host}";
@@ -94,7 +112,7 @@ app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}/MeterReading", a
     return Results.Text(xml, EspiConstants.AtomContentType);
 });
 
-app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}/MeterReading/{meterReadingId}/ReadingType", async (string accountId, string meterReadingId, UsageAggregationDbContext db, HttpRequest request) =>
+espis.MapGet("/UsagePoint/{accountId}/MeterReading/{meterReadingId}/ReadingType", async (string accountId, string meterReadingId, UsageAggregationDbContext db, HttpRequest request) =>
 {
     if (meterReadingId != EspiConstants.MeterReadingId) { return Results.NotFound(); }
     if (!await db.HourlyUsages.AnyAsync(u => u.AccountId == accountId)) { return Results.NotFound(); }
@@ -103,7 +121,7 @@ app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}/MeterReading/{me
     return Results.Text(xml, EspiConstants.AtomContentType);
 });
 
-app.MapGet(EspiConstants.RoutePrefix + "/UsagePoint/{accountId}/MeterReading/{meterReadingId}/IntervalBlock", async (
+espis.MapGet("/UsagePoint/{accountId}/MeterReading/{meterReadingId}/IntervalBlock", async (
     string accountId,
     string meterReadingId,
     [FromQuery(Name = "published-min")] long? publishedMin,

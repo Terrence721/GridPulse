@@ -78,6 +78,13 @@ builder.Services.AddScoped<InvoicePaymentInitiator>();
 builder.Services.AddScoped<StripeWebhookHandler>();
 
 var app = builder.Build();
+
+if (app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+    app.UseHsts();
+}
+
 app.MapDefaultEndpoints();
 
 if (!app.Services.TryValidateStartupOptions<BillingOptions>())

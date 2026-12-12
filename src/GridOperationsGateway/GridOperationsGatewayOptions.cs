@@ -15,4 +15,12 @@ public sealed class GridOperationsGatewayOptions
 
     [Required(AllowEmptyStrings = false, ErrorMessage = "ZipCode must be set (used to geocode work order/outage addresses for Street View links).")]
     public string ZipCode { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Base address of the Census geocoding service the gateway uses for Street View links.
+    /// Empty (the default) means the real Census geocoder at its public endpoint, so an
+    /// unconfigured section keeps working as before; a field deployment can point this at
+    /// an internal proxy or a stub instead.
+    /// </summary>
+    public string CensusGeocoderBaseUrl { get; set; } = string.Empty;
 }
