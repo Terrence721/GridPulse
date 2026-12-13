@@ -210,7 +210,7 @@ builder.AddNodeApp("notification-service", "../notification-service", "src/index
     .WithReference(schemaRegistry.GetEndpoint("http"))
     .WaitFor(schemaRegistry)
     .WithReference(accountCustomer)
-    .WaitFor(accountCustomer);
+    .WaitFor(accountCustomer)
 
 builder.AddViteApp("grid-ops-console", "../grid-ops-console")
     .WithYarn()
