@@ -10,6 +10,10 @@ const {
   mockConnect,
   mockSubscribe,
   mockRun,
+  mockProducer,
+  mockProducerConnect,
+  mockProducerSend,
+  mockProducerDisconnect,
   mockSchemaRegistryCtor,
   mockDecode
 } = vi.hoisted(() => ({
@@ -18,6 +22,13 @@ const {
   mockConnect: vi.fn(),
   mockSubscribe: vi.fn(),
   mockRun: vi.fn(),
+  // The DLQ producer is a separate kafkajs object: keeping its connect/send/disconnect
+  // distinct from the consumer's is what lets the wiring test still assert that
+  // mockConnect fired exactly once for the consumer.
+  mockProducer: vi.fn(),
+  mockProducerConnect: vi.fn(),
+  mockProducerSend: vi.fn(),
+  mockProducerDisconnect: vi.fn(),
   mockSchemaRegistryCtor: vi.fn(),
   mockDecode: vi.fn()
 }));
@@ -28,6 +39,7 @@ vi.mock("kafkajs", () => ({
       mockKafkaCtor(options);
     }
     consumer = mockConsumer;
+    producer = mockProducer;
   }
 }));
 
@@ -51,7 +63,7 @@ describe("handleInvoiceGeneratedMessage", () => {
     invoiceId: "inv-1",
     accountId: "ACC-1",
     amountDue: 42.5,
-    dueDate: 1_172_790_400_000 // 2007-04-01T00:00:00Z
+    dueDate: 1_172_790_400_000 // 2007-03-01T23:06:40.000Z
   };
 
   beforeEach(() => {
@@ -129,6 +141,24 @@ describe("runNotificationConsumer", () => {
     return runArg.eachMessage;
   }
 
+  // The DLQ message the consumer should have produced, asserted as a whole object so a
+  // change to the topic name or the header set shows up as a failure rather than a pass
+  // against a looser matcher.
+  function expectDeadLettered(topic: string, partition: string, offset: string) {
+    expect(mockProducerSend).toHaveBeenCalledWith({
+      topic: `${topic}.dlq`,
+      messages: [expect.objectContaining({
+        key: null,
+        value: expect.any(Buffer),
+        headers: {
+          "x-original-topic": topic,
+          "x-original-partition": partition,
+          "x-original-offset": offset
+        }
+      })]
+    });
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockConsumer.mockReturnValue({
@@ -136,9 +166,17 @@ describe("runNotificationConsumer", () => {
       subscribe: mockSubscribe,
       run: mockRun
     });
+    mockProducer.mockReturnValue({
+      connect: mockProducerConnect,
+      send: mockProducerSend,
+      disconnect: mockProducerDisconnect
+    });
     mockConnect.mockResolvedValue(undefined);
+    mockProducerConnect.mockResolvedValue(undefined);
+    mockProducerDisconnect.mockResolvedValue(undefined);
     mockSubscribe.mockResolvedValue(undefined);
     mockRun.mockResolvedValue(undefined);
+    mockProducerSend.mockResolvedValue(undefined);
     mockGetAccountWebhookUrl.mockResolvedValue("http://localhost:9999/webhook");
     mockSendInvoiceNotification.mockResolvedValue(undefined);
   });
@@ -164,6 +202,17 @@ describe("runNotificationConsumer", () => {
     expect(mockRun).toHaveBeenCalledWith({ eachMessage: expect.any(Function) });
   });
 
+  it("connects one DLQ producer up front and disconnects it when the consumer stops", async () => {
+    // mockRun resolves immediately, which is how a stopped kafkajs consumer returns; the
+    // producer must not outlive it. Creating the producer before run() is what keeps a
+    // poison message from paying a connect on the failure path.
+    await runNotificationConsumer(config);
+
+    expect(mockProducer).toHaveBeenCalledTimes(1);
+    expect(mockProducerConnect).toHaveBeenCalledTimes(1);
+    expect(mockProducerDisconnect).toHaveBeenCalledTimes(1);
+  });
+
   it("decodes and delivers valid invoice messages", async () => {
     const rawValue = Buffer.from("avro-bytes");
     mockDecode.mockResolvedValueOnce({
@@ -184,6 +233,7 @@ describe("runNotificationConsumer", () => {
       amountDue: 19.99,
       dueDate: new Date(1_789_232_400_000).toISOString()
     });
+    expect(mockProducerSend).not.toHaveBeenCalled();
   });
 
   it("ignores messages with null value without decoding or delivering", async () => {
@@ -193,18 +243,88 @@ describe("runNotificationConsumer", () => {
     expect(mockDecode).not.toHaveBeenCalled();
     expect(mockGetAccountWebhookUrl).not.toHaveBeenCalled();
     expect(mockSendInvoiceNotification).not.toHaveBeenCalled();
+    expect(mockProducerSend).not.toHaveBeenCalled();
   });
 
-  it("propagates schemaRegistry.decode errors for malformed payloads", async () => {
+  it("routes an undecodable message to the DLQ instead of propagating", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mockDecode.mockRejectedValueOnce(new Error("invalid Avro magic byte"));
 
     const eachMessage = await startConsumerAndGetHandler();
-    await expect(eachMessage(createPayload(Buffer.from("bad")))).rejects.toThrow(
-      "invalid Avro magic byte"
+    await expect(eachMessage(createPayload(Buffer.from("bad")))).resolves.toBeUndefined();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Failed to decode billing.invoice.generated message at offset 42: invalid Avro magic byte"
     );
+    expectDeadLettered("billing.invoice.generated", "0", "42");
+
+    // The raw bytes are what a human needs to re-register or repair a schema, so the DLQ
+    // copy carries the payload verbatim rather than a re-encoding or a summary.
+    const dlqValue = mockProducerSend.mock.calls[0]?.[0].messages[0].value as Buffer;
+    expect(dlqValue.toString()).toBe("bad");
 
     expect(mockGetAccountWebhookUrl).not.toHaveBeenCalled();
     expect(mockSendInvoiceNotification).not.toHaveBeenCalled();
+  });
+
+  it("routes a delivery failure to the DLQ so the consumer group keeps running", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockDecode.mockResolvedValueOnce({
+      invoiceId: "inv-poison",
+      accountId: "ACC-1",
+      amountDue: 50,
+      dueDate: 1_789_232_400_000
+    });
+    mockSendInvoiceNotification.mockRejectedValueOnce(new Error("webhook 503"));
+
+    const eachMessage = await startConsumerAndGetHandler();
+    await expect(eachMessage(createPayload(Buffer.from("bytes"), "77"))).resolves.toBeUndefined();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Failed to deliver notification for invoice inv-poison: webhook 503"
+    );
+    expectDeadLettered("billing.invoice.generated", "0", "77");
+  });
+
+  it("keeps consuming after a DLQ write fails, logging instead of throwing", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockDecode.mockRejectedValueOnce(new Error("invalid Avro magic byte"));
+    mockProducerSend.mockRejectedValueOnce(new Error("broker unavailable"));
+
+    const eachMessage = await startConsumerAndGetHandler();
+    await expect(eachMessage(createPayload(Buffer.from("bad"), "9"))).resolves.toBeUndefined();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Failed to decode billing.invoice.generated message at offset 9: invalid Avro magic byte"
+    );
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Failed to move billing.invoice.generated message at offset 9 to billing.invoice.generated.dlq: broker unavailable"
+    );
+
+    // The next message is still served by the same handler - a failed DLQ write did not
+    // take the consumer out of its group.
+    mockDecode.mockResolvedValueOnce({
+      invoiceId: "inv-next",
+      accountId: "ACC-2",
+      amountDue: 12,
+      dueDate: 1_789_232_400_000
+    });
+    await expect(eachMessage(createPayload(Buffer.from("ok"), "10"))).resolves.toBeUndefined();
+    expect(mockSendInvoiceNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses one DLQ producer across several poison messages", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockDecode.mockRejectedValue(new Error("invalid Avro magic byte"));
+
+    const eachMessage = await startConsumerAndGetHandler();
+    await eachMessage(createPayload(Buffer.from("bad-1"), "1"));
+    await eachMessage(createPayload(Buffer.from("bad-2"), "2"));
+    await eachMessage(createPayload(Buffer.from("bad-3"), "3"));
+
+    expect(mockProducer).toHaveBeenCalledTimes(1);
+    expect(mockProducerConnect).toHaveBeenCalledTimes(1);
+    expect(mockProducerSend).toHaveBeenCalledTimes(3);
   });
 
   it.each([undefined, ""])(
@@ -226,6 +346,9 @@ describe("runNotificationConsumer", () => {
       );
       expect(mockGetAccountWebhookUrl).not.toHaveBeenCalled();
       expect(mockSendInvoiceNotification).not.toHaveBeenCalled();
+      // A legacy payload that decodes fine is not a poison pill; dead-lettering it would
+      // bury the real failures in noise.
+      expect(mockProducerSend).not.toHaveBeenCalled();
     }
   );
 
@@ -241,6 +364,7 @@ describe("runNotificationConsumer", () => {
     );
     expect(mockGetAccountWebhookUrl).not.toHaveBeenCalled();
     expect(mockSendInvoiceNotification).not.toHaveBeenCalled();
+    expect(mockProducerSend).not.toHaveBeenCalled();
   });
 
   it("logs Error failures during delivery without crashing the consumer", async () => {

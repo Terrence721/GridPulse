@@ -56,6 +56,8 @@ builder.AddKafkaConsumer<string, UsageAnomalyDetected>("kafka", settings =>
     var schemaRegistry = sp.GetRequiredService<ISchemaRegistryClient>();
     consumerBuilder.SetValueDeserializer(new AvroDeserializer<UsageAnomalyDetected>(schemaRegistry).AsSyncOverAsync());
 });
+// Raw-byte dead-letter producer for UsageAnomalyConsumer's poison-pill handling.
+builder.AddGridPulseDeadLetterProducer();
 builder.Services.AddHostedService<UsageAnomalyConsumer>();
 
 var app = builder.Build();

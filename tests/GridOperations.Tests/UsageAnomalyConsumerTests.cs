@@ -100,6 +100,9 @@ public sealed class UsageAnomalyConsumerTests
         })));
         services.AddSingleton<WorkOrderStatusTransitioner>();
         services.AddScoped<WorkOrderCorrelationProcessor>();
+        // The consumer takes the dead-letter producer directly, so the provider has to resolve it.
+        // Mocked because no test here feeds a poison record - the ctor only needs a non-null instance.
+        services.AddSingleton(Mock.Of<IDeadLetterProducer>());
 
         return services.BuildServiceProvider();
     }
@@ -158,6 +161,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             MeterClient(StreetName, 97),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         await RunUntilAsync(service, async () =>
@@ -218,6 +222,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             new FakeHttpClientFactory(handlers),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         // The unknown-meter warning is the last thing the loop does before polling again, so seeing it in
@@ -247,6 +252,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             NotFoundMeterClient(),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         // The skip is the only thing this loop does for an unknown meter, so the warning is the signal - and
@@ -290,6 +296,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             UnauthorizedMeterClient(),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         // The skip is the only thing this loop does for a rejected lookup, so the warning is
@@ -340,6 +347,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             MeterClient(StreetName, 97),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         // Waiting on the second poll's row, not on the failure log. If the wait were on the log, StopAsync
@@ -398,6 +406,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             MeterClient(StreetName, 97),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         // The row is the signal, not the warning: waiting on the warning would let StopAsync cancel the loop
@@ -457,6 +466,7 @@ public sealed class UsageAnomalyConsumerTests
             consumer.Object,
             provider.GetRequiredService<IServiceScopeFactory>(),
             MeterClient(StreetName, 97),
+            provider.GetRequiredService<IDeadLetterProducer>(),
             logger);
 
         // Waiting on the second poll's row rather than on the skip warning. The warning arrives before the
@@ -548,6 +558,11 @@ public sealed class UsageAnomalyConsumerTests
         })));
         services.AddSingleton<WorkOrderStatusTransitioner>();
         services.AddScoped<WorkOrderCorrelationProcessor>();
+        // Same reason as in BuildProvider: the consumer resolves the dead-letter producer itself,
+        // so this container has to supply one too. A processor failure is not a poison message,
+        // which is exactly what the tests built from this provider go on to assert - the mock's
+        // WriteAsync is never expected to run.
+        services.AddSingleton(Mock.Of<IDeadLetterProducer>());
 
         return services.BuildServiceProvider();
     }
