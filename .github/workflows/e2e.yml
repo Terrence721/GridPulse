@@ -73,9 +73,9 @@ jobs:
         env:
           SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
         run: |
-          dotnet build src/AppHost -c Release
+          dotnet build src/AppHost -c Debug
           # Start AppHost as background process
-          dotnet run --project src/AppHost -c Release > "$RUNNER_TEMP/apphost.log" 2>&1 &
+          dotnet run --project src/AppHost -c Debug > "$RUNNER_TEMP/apphost.log" 2>&1 &
           APPHOST_PID=$!
           echo "AppHost PID: $APPHOST_PID"
 
