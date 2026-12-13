@@ -2,7 +2,7 @@ import { Kafka, type EachMessagePayload, type Producer } from "kafkajs";
 import { SchemaRegistry } from "@kafkajs/confluent-schema-registry";
 import type { Config } from "./config.js";
 import { getAccountWebhookUrl } from "./accountClient.js";
-import { sendInvoiceNotification } from "./webhookSender.js";
+import { sendInvoiceNotification, type WebhookDeliveryOptions } from "./webhookSender.js";
 
 interface BillingInvoiceGenerated {
   invoiceId: string;
@@ -23,7 +23,8 @@ const DLQ_SUFFIX = ".dlq";
  */
 export async function handleInvoiceGeneratedMessage(
   invoice: BillingInvoiceGenerated,
-  accountCustomerBaseUrl: string
+  accountCustomerBaseUrl: string,
+  webhook: WebhookDeliveryOptions
 ): Promise<void> {
   const webhookUrl = await getAccountWebhookUrl(accountCustomerBaseUrl, invoice.accountId);
 
@@ -32,7 +33,7 @@ export async function handleInvoiceGeneratedMessage(
     accountId: invoice.accountId,
     amountDue: invoice.amountDue,
     dueDate: new Date(invoice.dueDate).toISOString()
-  });
+  }, webhook);
 }
 
 /**
@@ -108,6 +109,13 @@ export async function runNotificationConsumer(config: Config): Promise<void> {
   // cheap failure handling.
   const dlqProducer = kafka.producer();
 
+  // Built once from the config rather than per message: the allowlist and the signing key are
+  // process-wide policy, and a delivery must not be able to widen them.
+  const webhookDelivery: WebhookDeliveryOptions = {
+    allowedHosts: config.webhookAllowedHosts,
+    signingSecret: config.webhookSigningSecret
+  };
+
   await consumer.connect();
   await dlqProducer.connect();
   // `billing.invoice.generated` has real history - Billing's own InvoicePaymentConsumer
@@ -159,7 +167,7 @@ export async function runNotificationConsumer(config: Config): Promise<void> {
         }
 
         try {
-          await handleInvoiceGeneratedMessage(invoice, config.accountCustomerBaseUrl);
+          await handleInvoiceGeneratedMessage(invoice, config.accountCustomerBaseUrl, webhookDelivery);
         } catch (error) {
           // A delivery failure (account lookup or the webhook itself) shouldn't
           // crash the whole consumer the way a malformed message does above —

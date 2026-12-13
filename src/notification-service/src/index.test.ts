@@ -23,7 +23,9 @@ describe("index entrypoint", () => {
   const config: Config = {
     kafkaBrokers: ["localhost:9092"],
     schemaRegistryUrl: "http://localhost:8081",
-    accountCustomerBaseUrl: "http://account-customer"
+    accountCustomerBaseUrl: "http://account-customer",
+    webhookAllowedHosts: ["localhost", "127.0.0.1", "host.docker.internal"],
+    webhookSigningSecret: "test-signing-secret"
   };
 
   const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);

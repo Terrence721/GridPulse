@@ -48,7 +48,10 @@ public static class GatewayExtensions
                     // SignalR's WebSocket/SSE transports can't set an
                     // Authorization header on the handshake - the JS client
                     // instead appends the token as ?access_token=..., which
-                    // JwtBearer ignores by default.
+                    // JwtBearer ignores by default. We explicitly accept it
+                    // only for /hubs-scoped requests so the token does not
+                    // leak into general-purpose access logs or Referer headers
+                    // for non-SignalR paths.
                     OnMessageReceived = context =>
                     {
                         var accessToken = context.Request.Query["access_token"];

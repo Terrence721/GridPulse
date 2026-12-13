@@ -5,6 +5,10 @@ interface MapModalProps {
 }
 
 function MapModal({ latitude, longitude, onClose }: MapModalProps) {
+  // Guard: validate lat/long are finite numbers to prevent injection
+  const safeLatitude = Number.isFinite(latitude) ? latitude : 0
+  const safeLongitude = Number.isFinite(longitude) ? longitude : 0
+
   return (
     <div
       className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-6 z-50"
@@ -23,7 +27,9 @@ function MapModal({ latitude, longitude, onClose }: MapModalProps) {
         <iframe
           title="Location map"
           className="w-full h-96 border-0"
-          src={`https://www.google.com/maps?q=${latitude},${longitude}&output=embed`}
+          src={`https://www.google.com/maps?q=${safeLatitude},${safeLongitude}&output=embed`}
+          sandbox="allow-scripts allow-same-origin allow-forms"
+          referrerpolicy="no-referrer"
         />
       </div>
     </div>
