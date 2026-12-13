@@ -86,13 +86,21 @@ var stripeSecretKey = builder.AddParameter("stripe-secret-key", () => SecretPlac
 var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => SecretPlaceholders.StripeWebhookSigningSecret, secret: true);
 var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => SecretPlaceholders.IdentitySmokeTestClientSecret, secret: true);
 var m2mClientSecret = builder.AddParameter("m2m-client-secret", () => SecretPlaceholders.IdentityM2MClientSecret, secret: true);
+// The console's host-visible origin (what the browser uses). Overridable via
+// `--params-file` or the CONSOLE_ORIGIN env var; defaults to the Aspire dev port.
+var consoleOrigin = builder.AddParameter("console-origin", () => "http://localhost:5107");
 
 // Declared before account-customer so it can wait on Identity (account-customer's
 // endpoints now require the bearer token that only Identity can mint).
 var identity = builder.AddDotnetProject("identity", "../Identity/GridPulse.Identity.csproj")
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("SmokeTestClient__Secret", identitySmokeTestClientSecret)
-    .WithEnvironment("M2MClient__Secret", m2mClientSecret);
+    .WithEnvironment("M2MClient__Secret", m2mClientSecret)
+    // The console client's redirect/logout/CORS origins are config-driven in
+    // Identity (Config.Clients reads ConsoleClient:Origin), so Aspire keeps the
+    // Identity side aligned with the origin the browser actually loads the
+    // console from instead of the committed http://localhost:5107 literal.
+    .WithEnvironment("ConsoleClient__Origin", consoleOrigin);
 
 var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
     .WithReference(accountsDb)
@@ -163,7 +171,11 @@ var gridOperationsGateway = builder.AddDotnetProject("grid-operations-gateway", 
     .WaitFor(schemaRegistry)
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("GridOperationsGateway__City", city)
-    .WithEnvironment("GridOperationsGateway__ZipCode", zipCode);
+    .WithEnvironment("GridOperationsGateway__ZipCode", zipCode)
+    // The gateway's CORS allow-list is the same console origin Identity trusts, injected
+    // here instead of relying on the committed appsettings.json entry: a deployment that
+    // serves the console from another origin configures it once, at the AppHost.
+    .WithEnvironment("GridOperationsGateway__AllowedCorsOrigins__0", consoleOrigin);
 
 builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSimulator.csproj")
     .WithReference(kafka)
@@ -205,6 +217,10 @@ builder.AddViteApp("grid-ops-console", "../grid-ops-console")
     .WithHttpEndpoint(port: 5107, targetPort: 5107, isProxied: false)
     .WithEnvironment("VITE_GATEWAY_URL", gridOperationsGateway.GetEndpoint("http"))
     .WithEnvironment("VITE_IDENTITY_URL", identity.GetEndpoint("https"))
+    // The SPA builds its own redirect_uri/post_logout_redirect_uri from this, so it and the
+    // Identity client's registered RedirectUris come from the same consoleOrigin parameter
+    // instead of each hardcoding http://localhost:5107 and drifting apart.
+    .WithEnvironment("VITE_CONSOLE_ORIGIN", consoleOrigin)
     .WithReference(gridOperationsGateway)
     .WaitFor(gridOperationsGateway);
 
