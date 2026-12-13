@@ -48,6 +48,9 @@ builder.AddKafkaProducer<string, UsageAnomalyDetected>("kafka", settings => sett
 });
 builder.Services.AddSingleton<IUsageAnomalyPublisher, UsageAnomalyPublisher>();
 
+// Raw-byte dead-letter producer for MeterReadingConsumer's poison-pill handling.
+builder.AddGridPulseDeadLetterProducer();
+
 builder.Services.AddHostedService<MeterReadingConsumer>();
 builder.Services.AddHostedService<UsageAnomalyDetector>();
 // JWT validation for the ESPI endpoints. Tolerant on purpose: a launch without an

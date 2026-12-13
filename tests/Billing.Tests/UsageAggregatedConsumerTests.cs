@@ -1,5 +1,6 @@
 using Confluent.Kafka;
 using GridPulse.Billing.Avro;
+using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -85,6 +86,10 @@ public sealed class UsageAggregatedConsumerTests
         services.AddSingleton(publisher);
         services.AddSingleton(Options.Create(new RatePlanOptions { FlatRatePerKwh = 0.16m }));
         services.AddSingleton(Options.Create(new BillingOptions { DefaultRatePlanType = "Flat", PaymentTermsDays = 30 }));
+        // The consumer takes the dead-letter producer directly, not through a scope, so the
+        // provider has to be able to resolve it. A mock is enough here: none of these tests
+        // feed a poison record, they only need the ctor to get *something*.
+        services.AddSingleton(Mock.Of<IDeadLetterProducer>());
         services.AddScoped(sp => new InvoiceGenerator(
             sp.GetRequiredService<BillingDbContext>(),
             sp.GetRequiredService<IOptions<RatePlanOptions>>(),
@@ -144,7 +149,7 @@ public sealed class UsageAggregatedConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<UsageAggregatedConsumer>();
-        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -198,7 +203,7 @@ public sealed class UsageAggregatedConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<UsageAggregatedConsumer>();
-        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -244,7 +249,7 @@ public sealed class UsageAggregatedConsumerTests
         });
 
         var logger = new CapturingLogger<UsageAggregatedConsumer>();
-        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -281,7 +286,7 @@ public sealed class UsageAggregatedConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<UsageAggregatedConsumer>();
-        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -314,7 +319,7 @@ public sealed class UsageAggregatedConsumerTests
         consumer.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Throws<OperationCanceledException>();
 
         var logger = new CapturingLogger<UsageAggregatedConsumer>();
-        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);

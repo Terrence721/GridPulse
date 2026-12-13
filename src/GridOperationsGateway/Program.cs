@@ -59,6 +59,10 @@ builder.AddKafkaConsumer<string, UsageAnomalyDetected>("kafka", settings =>
     var schemaRegistry = sp.GetRequiredService<ISchemaRegistryClient>();
     consumerBuilder.SetValueDeserializer(new AvroDeserializer<UsageAnomalyDetected>(schemaRegistry).AsSyncOverAsync());
 });
+// Raw-byte dead-letter producer for AnomalyRelayConsumer's poison-pill handling. This
+// gateway had no producer at all before - a poison record on usage.anomaly.detected used
+// to be logged and dropped here even though GridOperations routed its copy to a DLQ.
+builder.AddGridPulseDeadLetterProducer();
 builder.Services.AddHostedService<AnomalyRelayConsumer>();
 
 var app = builder.Build();

@@ -1,13 +1,17 @@
 using Confluent.Kafka;
 using GridPulse.Billing.Avro;
+using Microsoft.Extensions.Hosting;
 
 namespace GridPulse.Billing;
 
 public sealed class UsageAggregatedConsumer(
     IConsumer<string, UsageAggregated> consumer,
     IServiceScopeFactory scopeFactory,
+    IDeadLetterProducer deadLetterProducer,
     ILogger<UsageAggregatedConsumer> logger) : BackgroundService
 {
+    private readonly IDeadLetterProducer _deadLetterProducer = deadLetterProducer;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         consumer.Subscribe("usage.aggregated");
@@ -26,11 +30,32 @@ public sealed class UsageAggregatedConsumer(
             }
             catch (ConsumeException ex)
             {
+                // If the failure was a value or key deserialization error, route the
+                // raw record bytes to the dead-letter queue so the consumer group stays
+                // healthy and poison pills don't block other messages.
+                if (ex.Error.Code == ErrorCode.Local_ValueDeserialization ||
+                    ex.Error.Code == ErrorCode.Local_KeyDeserialization)
+                {
+                    // ex.ConsumerRecord carries the raw bytes the deserializer was working on.
+                    // Guard against null/zero as tests construct ConsumeException(null, …) and
+                    // new ConsumeResult<byte[],byte[]>().
+                    if (ex.ConsumerRecord?.Topic != null &&
+                        ex.ConsumerRecord.Message?.Value is byte[] rawBytes)
+                    {
+                        await _deadLetterProducer.WriteAsync(
+                            originalTopic: ex.ConsumerRecord.Topic,
+                            partition: ex.ConsumerRecord.Partition,
+                            offset: ex.ConsumerRecord.Offset,
+                            payload: rawBytes,
+                            ct: stoppingToken);
+                    }
+                }
+
                 logger.LogWarning(ex, "Failed to consume a usage aggregated message");
                 continue;
             }
 
-            var usage = result.Message.Value;
+            var usage = result.Message?.Value;
 
             if (usage is null)
             {

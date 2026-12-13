@@ -3,12 +3,24 @@ using GridPulse.GridOperationsGateway.Avro;
 using GridPulse.GridOperationsGateway.Hubs;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
 namespace GridPulse.GridOperationsGateway.Tests;
 
 public sealed class AnomalyRelayConsumerTests
 {
+    private static readonly IServiceProvider provider = CreateProvider();
+
+    private static IServiceProvider CreateProvider()
+    {
+        var provider = new Mock<IServiceProvider>();
+        provider.Setup(p => p.GetService(typeof(IDeadLetterProducer)))
+            .Returns(Mock.Of<IDeadLetterProducer>());
+        return provider.Object;
+    }
+
     // Concrete IClientProxy that captures SendCoreAsync calls - avoids
     // Moq's inability to mock extension methods (SendAsync). FirstCall lets the
     // test wait for the relay instead of guessing at a delay: StartAsync
@@ -97,7 +109,7 @@ public sealed class AnomalyRelayConsumerTests
         var logger = new CapturingLogger<AnomalyRelayConsumer>();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var service = new AnomalyRelayConsumer(consumer.Object, hubContext.Object, logger);
+        var service = new AnomalyRelayConsumer(consumer.Object, hubContext.Object, provider.GetRequiredService<IDeadLetterProducer>(), logger);
         await service.StartAsync(cts.Token);
         await StopAfterAsync(proxy.FirstCall, service);
 
@@ -149,7 +161,7 @@ public sealed class AnomalyRelayConsumerTests
         var logger = new CapturingLogger<AnomalyRelayConsumer>();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var service = new AnomalyRelayConsumer(consumer.Object, hubContext.Object, logger);
+        var service = new AnomalyRelayConsumer(consumer.Object, hubContext.Object, provider.GetRequiredService<IDeadLetterProducer>(), logger);
         await service.StartAsync(cts.Token);
         await StopAfterAsync(secondPollStarted.Task, service);
 

@@ -3,6 +3,7 @@ using GridPulse.UsageAggregation.Avro;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using Moq;
 
 namespace GridPulse.UsageAggregation.Tests;
@@ -66,6 +67,9 @@ public sealed class MeterReadingConsumerTests
         var services = new ServiceCollection();
         services.AddScoped(_ => contextFactory is null ? CreateContext(databaseName) : contextFactory());
         services.AddSingleton(publisher);
+        // Resolved by the consumer itself (not inside a scope); a mock stands in because these
+        // tests exercise the happy path and the processor-failure path, not the DLQ write.
+        services.AddSingleton(Mock.Of<IDeadLetterProducer>());
         services.AddScoped(sp => new ReadingProcessor(
             sp.GetRequiredService<UsageAggregationDbContext>(),
             sp.GetRequiredService<IUsageAggregatedPublisher>()));
@@ -126,7 +130,7 @@ public sealed class MeterReadingConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -176,7 +180,7 @@ public sealed class MeterReadingConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -223,7 +227,7 @@ public sealed class MeterReadingConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -266,7 +270,7 @@ public sealed class MeterReadingConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -313,7 +317,7 @@ public sealed class MeterReadingConsumerTests
         });
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -360,7 +364,7 @@ public sealed class MeterReadingConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
@@ -415,7 +419,7 @@ public sealed class MeterReadingConsumerTests
             .Throws(new OperationCanceledException());
 
         var logger = new CapturingLogger<MeterReadingConsumer>();
-        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), logger);
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);

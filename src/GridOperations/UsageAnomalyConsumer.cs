@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Confluent.Kafka;
 using GridPulse.GridOperations.Avro;
+using Microsoft.Extensions.Hosting;
 
 namespace GridPulse.GridOperations;
 
@@ -9,6 +10,7 @@ public sealed class UsageAnomalyConsumer(
     IConsumer<string, UsageAnomalyDetected> consumer,
     IServiceScopeFactory scopeFactory,
     IHttpClientFactory httpClientFactory,
+    IDeadLetterProducer deadLetterProducer,
     ILogger<UsageAnomalyConsumer> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -29,6 +31,27 @@ public sealed class UsageAnomalyConsumer(
             }
             catch (ConsumeException ex)
             {
+                // If the failure was a value or key deserialization error, route the
+                // raw record bytes to the dead-letter queue so the consumer group stays
+                // healthy and poison pills don't block other messages.
+                if (ex.Error.Code == ErrorCode.Local_ValueDeserialization ||
+                    ex.Error.Code == ErrorCode.Local_KeyDeserialization)
+                {
+                    // ex.ConsumerRecord carries the raw bytes the deserializer was working on.
+                    // Guard against null/zero as tests construct ConsumeException(null, …) and
+                    // new ConsumeResult<byte[],byte[]>().
+                    if (ex.ConsumerRecord?.Topic != null &&
+                        ex.ConsumerRecord.Message?.Value is byte[] rawBytes)
+                    {
+                        await deadLetterProducer.WriteAsync(
+                            originalTopic: ex.ConsumerRecord.Topic,
+                            partition: ex.ConsumerRecord.Partition,
+                            offset: ex.ConsumerRecord.Offset,
+                            payload: rawBytes,
+                            ct: stoppingToken);
+                    }
+                }
+
                 logger.LogWarning(ex, "Failed to consume a usage anomaly message");
                 continue;
             }

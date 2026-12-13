@@ -43,6 +43,10 @@ builder.AddKafkaProducer<string, BillingInvoiceGenerated>("kafka", settings => s
 });
 builder.Services.AddSingleton<IBillingInvoiceGeneratedPublisher, BillingInvoiceGeneratedPublisher>();
 
+// Raw-byte dead-letter producer shared by both of Billing's consumers, so an undecodable
+// record lands on <topic>.dlq instead of just being logged and skipped.
+builder.AddGridPulseDeadLetterProducer();
+
 builder.Services.AddHostedService<UsageAggregatedConsumer>();
 
 // A new, independent consumer of the existing billing.invoice.generated topic - Latest, not

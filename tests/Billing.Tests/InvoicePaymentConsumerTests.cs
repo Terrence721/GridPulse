@@ -1,5 +1,6 @@
 using Confluent.Kafka;
 using GridPulse.Billing.Avro;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,7 +22,6 @@ namespace GridPulse.Billing.Tests;
 public sealed class InvoicePaymentConsumerTests
 {
     private static readonly Guid TestInvoiceId = new("a1b2c3d4-e5f6-7890-abcd-ef1234567890");
-
     // ── Helpers ──────────────────────────────────────────────────────────────────
 
     private static BillingDbContext CreateDbContext() =>
@@ -124,7 +124,7 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(invoiceId, "ACC-1", amountDue, dueDateUnixMs));
 
-        return (new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance), consumerMock);
+        return (new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance), consumerMock);
     }
 
     /// <summary>
@@ -148,8 +148,8 @@ public sealed class InvoicePaymentConsumerTests
             .Returns(NewConsumeResult(idA, "ACC-1", amtA, dueDateUnixMs))
             .Throws<OperationCanceledException>();
 
-        var consumerA = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
-        var consumerB = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
+        var consumerA = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
+        var consumerB = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
         return (consumerA, consumerB, consumerMock);
     }
 
@@ -243,7 +243,7 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult("not-a-guid", "ACC-1", 10m, now));
 
-        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, logger);
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), logger);
 
         var result = await consumer.PollAndProcessOneAsync(CancellationToken.None);
 
@@ -278,7 +278,7 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(TestInvoiceId, "ACC-1", 10m, now));
 
-        var consumer = new InvoicePaymentConsumer(consumerMock.Object, throwingScopeFactory, logger);
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, throwingScopeFactory, Mock.Of<IDeadLetterProducer>(), logger);
 
         var result = await consumer.PollAndProcessOneAsync(CancellationToken.None);
 
@@ -306,7 +306,7 @@ public sealed class InvoicePaymentConsumerTests
             .Throws(new ConsumeException(null, new Error(ErrorCode.Local_Fail)));
 
         var scopeFactory = CreateScopeFactory(db);
-        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, logger);
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), logger);
 
         // Call twice — each call should log a warning and return true so the loop continues.
         var result1 = await consumer.PollAndProcessOneAsync(CancellationToken.None);
@@ -347,7 +347,7 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(TestInvoiceId, "ACC-1", 10m, now));
 
-        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, logger);
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), logger);
 
         var result = await consumer.PollAndProcessOneAsync(CancellationToken.None);
 
@@ -380,12 +380,12 @@ public sealed class InvoicePaymentConsumerTests
         var mockA = BuildConsumerMock();
         mockA.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(idA, "ACC-1", 5m, now));
-        var consumerA = new InvoicePaymentConsumer(mockA.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
+        var consumerA = new InvoicePaymentConsumer(mockA.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
 
         var mockB = BuildConsumerMock();
         mockB.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(idB, "ACC-2", 7m, now));
-        var consumerB = new InvoicePaymentConsumer(mockB.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
+        var consumerB = new InvoicePaymentConsumer(mockB.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
 
         var r1 = await consumerA.PollAndProcessOneAsync(CancellationToken.None);
         var r2 = await consumerB.PollAndProcessOneAsync(CancellationToken.None);
@@ -422,12 +422,12 @@ public sealed class InvoicePaymentConsumerTests
         var mockA = BuildConsumerMock();
         mockA.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(idA, "ACC-1", 2m, now));
-        var consumerA = new InvoicePaymentConsumer(mockA.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
+        var consumerA = new InvoicePaymentConsumer(mockA.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
 
         var mockB = BuildConsumerMock();
         mockB.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(idB, "ACC-2", 3m, now));
-        var consumerB = new InvoicePaymentConsumer(mockB.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
+        var consumerB = new InvoicePaymentConsumer(mockB.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
 
         var r1 = await consumerA.PollAndProcessOneAsync(CancellationToken.None);
         Assert.True(r1);
@@ -463,7 +463,7 @@ public sealed class InvoicePaymentConsumerTests
             .Throws(new OperationCanceledException());
 
         var consumer = new InvoicePaymentConsumer(
-            consumerMock.Object, new TrackingScopeFactory(tracker, db), logger);
+            consumerMock.Object, new TrackingScopeFactory(tracker, db), Mock.Of<IDeadLetterProducer>(), logger);
 
         Assert.False(await consumer.PollAndProcessOneAsync(CancellationToken.None));
 
@@ -487,7 +487,7 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Throws(new OperationCanceledException());
 
-        var consumer = new InvoicePaymentConsumer(consumerMock.Object, CreateScopeFactory(db), new CapturingLogger());
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, CreateScopeFactory(db), Mock.Of<IDeadLetterProducer>(), new CapturingLogger());
 
         Assert.False(await consumer.PollAndProcessOneAsync(cts.Token));
         consumerMock.Verify(c => c.Consume(It.IsAny<CancellationToken>()), Times.Never);
@@ -526,7 +526,7 @@ public sealed class InvoicePaymentConsumerTests
             .Throws(new OperationCanceledException());
 
         using var service = new InvoicePaymentConsumer(
-            consumerMock.Object, scopeFactory, NullLogger<InvoicePaymentConsumer>.Instance);
+            consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), NullLogger<InvoicePaymentConsumer>.Instance);
         await service.StartAsync(TestContext.Current.CancellationToken);
 
         await WaitForSignalAsync(creator.FirstCall, "the checkout session creator");
@@ -564,7 +564,7 @@ public sealed class InvoicePaymentConsumerTests
             .Throws(new OperationCanceledException());
 
         using var service = new InvoicePaymentConsumer(
-            consumerMock.Object, CreateScopeFactory(db), logger);
+            consumerMock.Object, CreateScopeFactory(db), Mock.Of<IDeadLetterProducer>(), logger);
         await service.StartAsync(TestContext.Current.CancellationToken);
 
         var completed = await Task.WhenAny(
@@ -603,7 +603,7 @@ public sealed class InvoicePaymentConsumerTests
             .Throws(new OperationCanceledException());
 
         using var service = new InvoicePaymentConsumer(
-            consumerMock.Object, scopeFactory, new CapturingLogger());
+            consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), new CapturingLogger());
         await service.StartAsync(TestContext.Current.CancellationToken);
 
         // Only the second message can raise the signal - the first never reaches the creator.
@@ -646,7 +646,7 @@ public sealed class InvoicePaymentConsumerTests
             .Throws(new OperationCanceledException());
 
         using var service = new InvoicePaymentConsumer(
-            consumerMock.Object, scopeFactory, logger);
+            consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), logger);
         await service.StartAsync(TestContext.Current.CancellationToken);
 
         await WaitForSignalAsync(creator.FirstCall, "the message after the ConsumeException");
@@ -689,7 +689,7 @@ public sealed class InvoicePaymentConsumerTests
                 Message = new Message<string, BillingInvoiceGenerated>()
             });
 
-        var consumer = new InvoicePaymentConsumer(consumerMock.Object, CreateScopeFactory(db), logger);
+        var consumer = new InvoicePaymentConsumer(consumerMock.Object, CreateScopeFactory(db), Mock.Of<IDeadLetterProducer>(), logger);
 
         Assert.True(await consumer.PollAndProcessOneAsync(CancellationToken.None));
 
@@ -821,7 +821,7 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>()))
             .Returns(NewConsumeResult(invoiceId, "ACC-1", amountDue, dueDateUnixMs));
 
-        return (new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, logger), consumerMock);
+        return (new InvoicePaymentConsumer(consumerMock.Object, scopeFactory, Mock.Of<IDeadLetterProducer>(), logger), consumerMock);
     }
 
     private static void SeedInvoice(BillingDbContext db, Guid id, decimal amountDue, string? existingSessionId = null)
