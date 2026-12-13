@@ -98,6 +98,8 @@ public sealed class IdentityConfigTests
         Assert.True(client.AllowOfflineAccess);
         Assert.Empty(client.ClientSecrets);
 
+        // Absent ConsoleClient:Origin, the committed localhost:5107 pair is the default — this is
+        // what test hosts and standalone launches (no env keys set) rely on.
         Assert.Equal(["http://localhost:5107/callback"], client.RedirectUris.ToArray());
         Assert.Equal(["http://localhost:5107/"], client.PostLogoutRedirectUris.ToArray());
         Assert.Equal(["http://localhost:5107"], client.AllowedCorsOrigins.ToArray());
@@ -110,6 +112,26 @@ public sealed class IdentityConfigTests
             client.AllowedScopes.OrderBy(s => s).ToArray());
 
         Assert.Equal(3600, client.AccessTokenLifetime);
+    }
+
+    [Fact]
+    public void ConsoleClient_OriginConfigured_OverridesTheDefaultLocalhostPair()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SmokeTestClient:Secret"] = ProbeSecret,
+                ["ConsoleClient:Origin"] = "https://console.example.com/",
+            })
+            .Build();
+
+        var client = Config.Clients(configuration).Single(c => c.ClientId == "grid-ops-console");
+
+        // The trailing slash the operator (or Aspire's params file) might carry must not leak
+        // into the composed URIs: "…/callback", "…/", never "…//callback" or "…//" doubling.
+        Assert.Equal(["https://console.example.com/callback"], client.RedirectUris.ToArray());
+        Assert.Equal(["https://console.example.com/"], client.PostLogoutRedirectUris.ToArray());
+        Assert.Equal(["https://console.example.com"], client.AllowedCorsOrigins.ToArray());
     }
 
     [Fact]

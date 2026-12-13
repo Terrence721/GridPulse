@@ -5,6 +5,13 @@ namespace GridPulse.Identity;
 
 public static class Config
 {
+    // The console's browser origin, single-valued on purpose: the three URIs the client
+    // needs are always the same origin with different paths, so one key can't drift out of
+    // sync with another. Trimming a trailing slash keeps "https://console.example.com/" from
+    // producing "https://console.example.com//callback".
+    private static string ConsoleOrigin(IConfiguration configuration) =>
+        (configuration["ConsoleClient:Origin"] ?? "http://localhost:5107").TrimEnd('/');
+
     public static IEnumerable<IdentityResource> IdentityResources =>
     [
         new IdentityResources.OpenId(),
@@ -56,9 +63,14 @@ public static class Config
                 RequireClientSecret = false,
                 AllowOfflineAccess = true,
 
-                RedirectUris = { "http://localhost:5107/callback" },
-                PostLogoutRedirectUris = { "http://localhost:5107/" },
-                AllowedCorsOrigins = { "http://localhost:5107" },
+                // The console's browser origin is configuration, not a literal: AppHost
+                // injects ConsoleClient:Origin from its own console-origin parameter, so a
+                // deployment that serves the console from a different host/port doesn't have
+                // to patch this file. Absent the key, the committed localhost:5107 pair keeps
+                // today's behavior exactly (test hosts and standalone launches rely on it).
+                RedirectUris = { ConsoleOrigin(configuration) + "/callback" },
+                PostLogoutRedirectUris = { ConsoleOrigin(configuration) + "/" },
+                AllowedCorsOrigins = { ConsoleOrigin(configuration) },
 
                 AllowedScopes = { "openid", "profile", "roles", "grid-ops-api", "offline_access" },
                 AccessTokenLifetime = 3600,
