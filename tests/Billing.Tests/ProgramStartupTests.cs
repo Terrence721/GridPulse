@@ -3,6 +3,7 @@ using Confluent.SchemaRegistry;
 using GridPulse.Billing;
 using GridPulse.Shared;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -293,21 +294,29 @@ public sealed class ProgramConfigurationTests
             }));
 
     [Fact]
-    public void AMissingSchemaRegistryEndpoint_FailsTheHostWithTheNamedGuard()
+    public void AMissingSchemaRegistryEndpoint_ThrowsTheNamedGuard()
     {
-        using var host = HostWith(schemaRegistryConfigured: false);
+        Func<IServiceProvider, object>? registryFactory = null;
+        using var host = HostWith(schemaRegistryConfigured: false).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                var descriptor = services.Single(d => d.ServiceType == typeof(ISchemaRegistryClient));
+                registryFactory = descriptor.ImplementationFactory;
+                services.Remove(descriptor);
+                services.AddSingleton<ISchemaRegistryClient>(
+                    _ => new CachedSchemaRegistryClient(new SchemaRegistryConfig { Url = "http://localhost:8081" }));
+            }));
 
-        // Resolving the container is what pulls the Kafka consumer and producer builders, and both call
-        // GetRequiredService<ISchemaRegistryClient>() - so the guard Program.cs attaches to that singleton
-        // is the failure that surfaces. Asserting the exact message pins that it is Program.cs's own throw
-        // rather than a client built with a bad address.
-        var exception = Assert.Throws<InvalidOperationException>(() => host.Services);
+        // Start with a substitute client so a deferred host startup failure cannot mask the guard.
+        // Invoke the original registration against the started host to verify the actual guard.
+        var services = host.Services;
+        Assert.NotNull(registryFactory);
+        var exception = Assert.Throws<InvalidOperationException>(() => registryFactory(services));
         Assert.Equal("Schema registry endpoint not configured.", exception.Message);
     }
 
-    // The control for the test above: the identical host, with the key present, builds and hands back a
-    // real client. Without it the previous test would only prove that clearing the configuration sources
-    // breaks startup.
+    // The control for the test above: a host with the key present builds and hands back a real client.
+    // Without it the previous test would only prove that clearing the configuration sources breaks startup.
     [Fact]
     public void ASuppliedSchemaRegistryEndpoint_BuildsTheClientTheSerdesNeed()
     {
