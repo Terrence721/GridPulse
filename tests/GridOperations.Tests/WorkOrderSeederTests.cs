@@ -96,7 +96,7 @@ public sealed class WorkOrderSeederTests
         {
             Id = Guid.NewGuid(),
             HazardType = WorkOrderHazardTypes.DownedWire,
-            Description = CreateSeedOptions().Description,
+            Description = "Vegetation contact: a branch is brushing a live conductor.",
             Status = "Resolved",
             CreatedAt = DateTimeOffset.UtcNow.AddDays(-1),
             UpdatedAt = DateTimeOffset.UtcNow.AddDays(-1)

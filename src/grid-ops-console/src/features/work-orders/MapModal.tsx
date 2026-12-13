@@ -29,7 +29,7 @@ function MapModal({ latitude, longitude, onClose }: MapModalProps) {
           className="w-full h-96 border-0"
           src={`https://www.google.com/maps?q=${safeLatitude},${safeLongitude}&output=embed`}
           sandbox="allow-scripts allow-same-origin allow-forms"
-          referrerpolicy="no-referrer"
+          referrerPolicy="no-referrer"
         />
       </div>
     </div>
