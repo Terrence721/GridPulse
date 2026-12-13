@@ -32,7 +32,7 @@ jobs:
           - language: csharp
             build-mode: manual
           - language: javascript-typescript
-            build-mode: none
+            build-mode: typescript
           - language: actions
             build-mode: none
 
