@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ServiceDiscovery;
+using Polly;
+using Polly.Retry;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -29,7 +31,24 @@ public static class Extensions
         builder.Services.ConfigureHttpClientDefaults(http =>
         {
             // Turn on resilience by default
-            http.AddStandardResilienceHandler();
+            http.AddStandardResilienceHandler(options =>
+            {
+                // Custom resilience thresholds
+                options.Retry.MaxRetryAttempts = 3;
+                options.Retry.Delay = TimeSpan.FromSeconds(5);
+                options.Retry.BackoffType = DelayBackoffType.Exponential;
+
+                // Circuit breaker thresholds. SamplingDuration must be at least 2x AttemptTimeout
+                // for the breaker to observe enough attempts to trip, so it is raised alongside
+                // the attempt timeout below.
+                options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(60);
+                options.CircuitBreaker.FailureRatio = 0.5;
+                options.CircuitBreaker.MinimumThroughput = 10;
+                options.CircuitBreaker.BreakDuration = TimeSpan.FromSeconds(30);
+
+                // Timeout for individual attempts
+                options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(30);
+            });
 
             // Turn on service discovery by default
             http.AddServiceDiscovery();
@@ -94,6 +113,10 @@ public static class Extensions
         //       .UseAzureMonitor();
         //}
 
+         // The OTLP exporter defaults to localhost:4317 when no endpoint is configured.
+        // If the user explicitly sets OTEL_EXPORTER_OTLP_ENDPOINT, the gate in
+        // AddOpenTelemetryExporters will add the exporter; otherwise the library
+        // default takes effect.
         return builder;
     }
 
