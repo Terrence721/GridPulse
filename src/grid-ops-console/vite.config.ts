@@ -14,7 +14,9 @@ import tailwindcss from '@tailwindcss/vite'
 // `location ${BASE_PATH}/` block in nginx.conf.template, so the Dockerfile takes
 // BASE_PATH as a build arg. Trailing slashes are normalized away first because
 // Vite requires base to both start and end with exactly one.
-const basePath = `/${(process.env.BASE_PATH ?? '').replace(/^\/+|\/+$/g, '')}/`
+const baseInput = process.env.BASE_PATH ?? ''
+const base = baseInput.replace(/^\/+|\/+$/g)
+const basePath = base ? `/${base}/` : '/'
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
