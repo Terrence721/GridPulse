@@ -73,7 +73,7 @@ var buildingsPerSide = builder.AddParameter("meter-simulator-buildings-per-side"
 var city = builder.AddParameter("meter-simulator-city", () => demoBlock.City);
 var zipCode = builder.AddParameter("meter-simulator-zip-code", () => demoBlock.ZipCode);
 var notificationWebhookUrl = builder.AddParameter("notification-webhook-url", () => "http://localhost:9999/webhook");
-// The three secret parameters below ship *placeholder* fallbacks so an unconfigured local run
+// The secret parameters below ship *placeholder* fallbacks so an unconfigured local run
 // still starts. They are marked secret: true, so the committed values are dev-only and every
 // override path — user-secrets on the machine running the AppHost
 // (`dotnet user-secrets set "Parameters:stripe-secret-key" … --id <AppHost UserSecretsId>`),
@@ -89,6 +89,14 @@ var m2mClientSecret = builder.AddParameter("m2m-client-secret", () => SecretPlac
 // The console's host-visible origin (what the browser uses). Overridable via
 // `--params-file` or the CONSOLE_ORIGIN env var; defaults to the Aspire dev port.
 var consoleOrigin = builder.AddParameter("console-origin", () => "http://localhost:5107");
+// Webhook hardening (audit item 8a). The signing secret follows the same placeholder pattern as
+// the four above: a committed dev-only fallback, overridable through user-secrets/--params-file/an
+// environment variable, that the service itself refuses outside Development. The allowlist is the
+// SSRF control on the account-supplied webhook URL — only these hosts may be POSTed to. It covers
+// the AppHost dev listener (localhost/127.0.0.1) and host.docker.internal, which is how the
+// AppHost.Tests webhook capture reaches the host machine from inside the container.
+var notificationWebhookSigningSecret = builder.AddParameter("notification-webhook-signing-secret", () => SecretPlaceholders.WebhookSigningSecret, secret: true);
+var notificationWebhookAllowedHosts = builder.AddParameter("notification-webhook-allowed-hosts", () => "localhost;127.0.0.1;host.docker.internal");
 
 // Declared before account-customer so it can wait on Identity (account-customer's
 // endpoints now require the bearer token that only Identity can mint).
@@ -211,6 +219,11 @@ builder.AddNodeApp("notification-service", "../notification-service", "src/index
     .WaitFor(schemaRegistry)
     .WithReference(accountCustomer)
     .WaitFor(accountCustomer)
+    // Both are required by the service's loadConfig(): without them it exits 1 during startup
+    // retries, which is exactly how a missing webhook policy should fail — loudly, at startup,
+    // rather than delivering to whatever URL an account record happens to contain.
+    .WithEnvironment("Webhook__AllowedHosts", notificationWebhookAllowedHosts)
+    .WithEnvironment("Webhook__SigningSecret", notificationWebhookSigningSecret);
 
 builder.AddViteApp("grid-ops-console", "../grid-ops-console")
     .WithYarn()

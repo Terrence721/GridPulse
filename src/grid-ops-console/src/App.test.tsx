@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
+import ErrorBoundary from './features/shared/ErrorBoundary'
 
 vi.unmock('react-router-dom')
 
@@ -137,5 +138,33 @@ describe('App routing and guards', () => {
 
     expect(screen.getByRole('heading', { name: 'DownedLine' })).toBeInTheDocument()
     expect(screen.getByText('100 Main St')).toBeInTheDocument()
+  })
+})
+
+describe('ErrorBoundary', () => {
+  it('renders children when no error has occurred', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <App />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Grid Operations Console')).toBeInTheDocument()
+  })
+
+  it('falls back to error message when a child component throws', () => {
+    const TestComponent = () => {
+      throw new Error('component error')
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <ErrorBoundary>
+          <TestComponent />
+        </ErrorBoundary>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Something went wrong')).toBeInTheDocument()
   })
 })

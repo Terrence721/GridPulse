@@ -12,6 +12,8 @@ describe('MapModal', () => {
       'src',
       'https://www.google.com/maps?q=42.3314,-83.0458&output=embed',
     )
+    expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
+    expect(iframe).toHaveAttribute('referrerpolicy', 'no-referrer')
   })
 
   it('calls onClose when clicking the Close button', () => {
@@ -33,5 +35,16 @@ describe('MapModal', () => {
     const backdrop = screen.getByTitle('Location map').parentElement!.parentElement!
     fireEvent.click(backdrop)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('guards against invalid lat/long and renders without crashing', () => {
+    const onClose = vi.fn()
+    render(<MapModal latitude={NaN} longitude={Infinity} onClose={onClose} />)
+
+    // Should not throw; iframe gets safe defaults
+    expect(screen.getByText('Location')).toBeInTheDocument()
+    const iframe = screen.getByTitle('Location map')
+    expect(iframe).toHaveAttribute('src', 'https://www.google.com/maps?q=0,0&output=embed')
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -36,4 +36,10 @@ public static class SecretPlaceholders
     /// <c>M2MClient:Secret</c>.
     /// </summary>
     public const string IdentityM2MClientSecret = "m2m-client-secret";
+
+    /// <summary>
+    /// Fallback for the new <c>notification-webhook-signing-secret</c> AppHost parameter,
+    /// read as <c>Webhook__SigningSecret</c> in the notification-service Config.
+    /// </summary>
+    public const string WebhookSigningSecret = "whsec_gridpulse_placeholder_webhook";
 }

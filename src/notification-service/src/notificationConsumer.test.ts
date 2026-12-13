@@ -66,6 +66,13 @@ describe("handleInvoiceGeneratedMessage", () => {
     dueDate: 1_172_790_400_000 // 2007-03-01T23:06:40.000Z
   };
 
+  // The handler receives delivery policy as one object, straight from Config. Passed explicitly
+  // here so the test asserts the handler forwards it unchanged rather than re-deriving it.
+  const webhookDelivery = {
+    allowedHosts: ["localhost", "127.0.0.1", "host.docker.internal"],
+    signingSecret: "test-signing-secret"
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -73,7 +80,7 @@ describe("handleInvoiceGeneratedMessage", () => {
   it("posts notification to the resolved webhook URL", async () => {
     mockGetAccountWebhookUrl.mockResolvedValueOnce("http://localhost:9999/webhook");
 
-    await handleInvoiceGeneratedMessage(baseInvoice, "http://account-customer");
+    await handleInvoiceGeneratedMessage(baseInvoice, "http://account-customer", webhookDelivery);
 
     expect(mockGetAccountWebhookUrl).toHaveBeenCalledWith(
       "http://account-customer",
@@ -86,14 +93,15 @@ describe("handleInvoiceGeneratedMessage", () => {
         accountId: "ACC-1",
         amountDue: 42.5,
         dueDate: "2007-03-01T23:06:40.000Z"
-      })
+      }),
+      webhookDelivery
     );
   });
 
   it("throws when the account lookup fails", async () => {
     mockGetAccountWebhookUrl.mockRejectedValueOnce(new Error("account not found"));
 
-    await expect(handleInvoiceGeneratedMessage(baseInvoice, "http://account-customer"))
+    await expect(handleInvoiceGeneratedMessage(baseInvoice, "http://account-customer", webhookDelivery))
       .rejects.toThrow("account not found");
   });
 
@@ -101,7 +109,7 @@ describe("handleInvoiceGeneratedMessage", () => {
     mockGetAccountWebhookUrl.mockResolvedValueOnce("http://localhost:9999/webhook");
     mockSendInvoiceNotification.mockRejectedValueOnce(new Error("POST failed"));
 
-    await expect(handleInvoiceGeneratedMessage(baseInvoice, "http://account-customer"))
+    await expect(handleInvoiceGeneratedMessage(baseInvoice, "http://account-customer", webhookDelivery))
       .rejects.toThrow("POST failed");
   });
 });
@@ -113,7 +121,15 @@ describe("runNotificationConsumer", () => {
   const config = {
     kafkaBrokers: ["localhost:9092"],
     schemaRegistryUrl: "http://localhost:8081",
-    accountCustomerBaseUrl: "http://account-customer"
+    accountCustomerBaseUrl: "http://account-customer",
+    webhookAllowedHosts: ["localhost", "127.0.0.1", "host.docker.internal"],
+    webhookSigningSecret: "test-signing-secret"
+  };
+
+  // What runNotificationConsumer must build out of the config above and hand to every delivery.
+  const expectedWebhookDelivery = {
+    allowedHosts: config.webhookAllowedHosts,
+    signingSecret: config.webhookSigningSecret
   };
 
   function createPayload(value: Buffer | null, offset = "42"): EachMessagePayload {
@@ -227,12 +243,18 @@ describe("runNotificationConsumer", () => {
 
     expect(mockDecode).toHaveBeenCalledWith(rawValue);
     expect(mockGetAccountWebhookUrl).toHaveBeenCalledWith("http://account-customer", "ACC-42");
-    expect(mockSendInvoiceNotification).toHaveBeenCalledWith("http://localhost:9999/webhook", {
-      invoiceId: "inv-42",
-      accountId: "ACC-42",
-      amountDue: 19.99,
-      dueDate: new Date(1_789_232_400_000).toISOString()
-    });
+    expect(mockSendInvoiceNotification).toHaveBeenCalledWith(
+      "http://localhost:9999/webhook",
+      {
+        invoiceId: "inv-42",
+        accountId: "ACC-42",
+        amountDue: 19.99,
+        dueDate: new Date(1_789_232_400_000).toISOString()
+      },
+      // The allowlist and signing key come from the config, not from the message: an account that
+      // supplies its own webhook URL cannot supply where it may be sent or with what key.
+      expectedWebhookDelivery
+    );
     expect(mockProducerSend).not.toHaveBeenCalled();
   });
 
