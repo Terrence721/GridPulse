@@ -1,12 +1,58 @@
 import { Fragment, useState } from 'react'
 import { useGetWorkOrdersQuery, useLazyGeocodeAddressQuery } from '../../app/gatewayApi.ts'
 import MapModal from './MapModal.tsx'
+import {
+  EMPTY_WORK_ORDER_FILTER,
+  WORK_ORDER_FILTER_OPTIONS,
+  filterWorkOrders,
+  type WorkOrderFilter,
+} from './workOrderFilters.ts'
+
+// A labeled select for one filter dimension. The empty option (value="") means
+// "match everything" for that dimension, so an untouched control shows the whole list.
+function FilterSelect({
+  id,
+  label,
+  placeholder,
+  value,
+  options,
+  onChange,
+}: {
+  id: string
+  label: string
+  placeholder: string
+  value: string
+  options: readonly string[]
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs font-medium uppercase tracking-wide text-slate-500">
+        {label}
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900"
+      >
+        <option value="">{placeholder}</option>
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
 
 function WorkOrdersList() {
   const { data: workOrders, isLoading, error } = useGetWorkOrdersQuery()
   const [geocodeAddress] = useLazyGeocodeAddressQuery()
   const [mapLocation, setMapLocation] = useState<{ latitude: number; longitude: number } | null>(null)
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set())
+  const [filter, setFilter] = useState<WorkOrderFilter>(EMPTY_WORK_ORDER_FILTER)
 
   function toggleExpanded(id: string) {
     setExpandedIds((prev) => {
@@ -15,6 +61,10 @@ function WorkOrdersList() {
       else next.add(id)
       return next
     })
+  }
+
+  function setFilterField(field: keyof WorkOrderFilter, value: string) {
+    setFilter((prev) => ({ ...prev, [field]: value }))
   }
 
   async function showOnMap(streetNumber: number | null, streetName: string | null) {
@@ -34,8 +84,48 @@ function WorkOrdersList() {
     return <p>Failed to load work orders: {JSON.stringify(error)}</p>
   }
 
+  const allWorkOrders = workOrders ?? []
+  const visibleWorkOrders = filterWorkOrders(allWorkOrders, filter)
+  const hasFilters = filter.status !== '' || filter.hazardType !== '' || filter.crew !== ''
+
   return (
     <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3 border-b border-slate-200 p-4">
+        <h2 className="pb-1.5 text-sm font-semibold text-slate-700">Filter work orders</h2>
+        <FilterSelect
+          id="filter-status"
+          label="Status"
+          placeholder="All statuses"
+          value={filter.status}
+          options={WORK_ORDER_FILTER_OPTIONS.status}
+          onChange={(value) => setFilterField('status', value)}
+        />
+        <FilterSelect
+          id="filter-hazard-type"
+          label="Hazard type"
+          placeholder="All hazard types"
+          value={filter.hazardType}
+          options={WORK_ORDER_FILTER_OPTIONS.hazardType}
+          onChange={(value) => setFilterField('hazardType', value)}
+        />
+        <FilterSelect
+          id="filter-crew"
+          label="Crew"
+          placeholder="All crews"
+          value={filter.crew}
+          options={WORK_ORDER_FILTER_OPTIONS.crew}
+          onChange={(value) => setFilterField('crew', value)}
+        />
+        {hasFilters && (
+          <button
+            type="button"
+            onClick={() => setFilter(EMPTY_WORK_ORDER_FILTER)}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
       <table className="w-full text-sm text-left">
         <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
           <tr>
@@ -48,7 +138,7 @@ function WorkOrdersList() {
           </tr>
         </thead>
         <tbody>
-          {workOrders?.map((wo) => {
+          {visibleWorkOrders.map((wo) => {
             // Same rule as the map link above: rows with an unknown location get no
             // expand control, so they stay plain text with no button at all.
             const locationKnown = Boolean(wo.streetNumber && wo.streetName && wo.streetName !== 'Unknown')
@@ -95,6 +185,13 @@ function WorkOrdersList() {
               </Fragment>
             )
           })}
+          {hasFilters && visibleWorkOrders.length === 0 && (
+            <tr>
+              <td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-500">
+                No work orders match the current filters.
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
       {mapLocation && (

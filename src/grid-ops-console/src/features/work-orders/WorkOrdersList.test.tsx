@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import WorkOrdersList from './WorkOrdersList'
 
 // Mock the gateway API
@@ -74,12 +74,15 @@ describe('WorkOrdersList', () => {
     })
 
     render(<WorkOrdersList />)
-    expect(screen.getByText('DownedLine')).toBeInTheDocument()
-    expect(screen.getByText('Reported')).toBeInTheDocument()
+    // Scope to the table so the filter bar's option lists (which repeat these same
+    // strings) don't count as matches for the row-cell assertions.
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('DownedLine')).toBeInTheDocument()
+    expect(within(table).getByText('Reported')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '123 Main St' })).toBeInTheDocument()
-    expect(screen.getByText('—')).toBeInTheDocument()
-    expect(screen.getByText('Crew2')).toBeInTheDocument()
-    expect(screen.getAllByText(new Date(createdAt).toLocaleString())).toHaveLength(2)
+    expect(within(table).getByText('—')).toBeInTheDocument()
+    expect(within(table).getByText('Crew2')).toBeInTheDocument()
+    expect(within(table).getAllByText(new Date(createdAt).toLocaleString())).toHaveLength(2)
   })
 
   it.each([
@@ -284,5 +287,81 @@ describe('WorkOrdersList', () => {
       expect(alertSpy).toHaveBeenCalledWith('Could not locate that address on the map.')
     })
     expect(screen.queryByTitle('Location map')).not.toBeInTheDocument()
+  })
+
+  const filterFixture = [
+    {
+      id: '1',
+      hazardType: 'DownedLine',
+      status: 'Reported',
+      streetNumber: 123,
+      streetName: 'Main St',
+      assignedCrew: 'Crew1',
+      createdAt: '2024-01-01T00:00:00Z',
+    },
+    {
+      id: '2',
+      hazardType: 'TransformerFire',
+      status: 'Dispatched',
+      streetNumber: 456,
+      streetName: 'Oak Ave',
+      assignedCrew: 'Crew2',
+      createdAt: '2024-01-01T00:00:00Z',
+    },
+  ]
+
+  it('renders the three filter selects and shows every row by default', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: filterFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    expect(screen.getByLabelText('Status')).toBeInTheDocument()
+    expect(screen.getByLabelText('Hazard type')).toBeInTheDocument()
+    expect(screen.getByLabelText('Crew')).toBeInTheDocument()
+    // No filter is active, so no "Clear filters" affordance and both rows are visible.
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '123 Main St' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '456 Oak Ave' })).toBeInTheDocument()
+  })
+
+  it('narrows the table when a status filter is chosen, and resets with "Clear filters"', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: filterFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Dispatched' } })
+
+    // Only the Dispatched row remains; the status select now reports the choice.
+    expect(screen.queryByText('123 Main St')).not.toBeInTheDocument()
+    expect(screen.getByText('456 Oak Ave')).toBeInTheDocument()
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('Dispatched')
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(screen.getByText('123 Main St')).toBeInTheDocument()
+    expect(screen.getByText('456 Oak Ave')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+  })
+
+  it('shows an empty-match row when no work order satisfies the filters', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: filterFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    // Pick a crew that no fixture row carries.
+    fireEvent.change(screen.getByLabelText('Crew'), { target: { value: 'Crew5' } })
+
+    expect(screen.getByText('No work orders match the current filters.')).toBeInTheDocument()
+    expect(screen.queryByText('123 Main St')).not.toBeInTheDocument()
+    expect(screen.queryByText('456 Oak Ave')).not.toBeInTheDocument()
   })
 })

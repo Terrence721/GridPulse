@@ -18,3 +18,7 @@ export const WORK_ORDER_STATUS_TRANSITIONS: {
 export function nextStatusesFor(status: string): string[] {
   return [...(WORK_ORDER_STATUS_TRANSITIONS[status] ?? [])]
 }
+
+// Every status a work order can be in, in lifecycle order (the transition map's keys), for the
+// status filter's option list (#44).
+export const WORK_ORDER_STATUSES = Object.keys(WORK_ORDER_STATUS_TRANSITIONS)
