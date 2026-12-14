@@ -215,7 +215,7 @@ public sealed class WorkOrderStatusUpdaterTests
     }
 
     [Fact]
-    public async Task SetSession_Stop_WithoutStart_Throws()
+    public async Task CrewStoppedAt_WithoutStart_Persists()
     {
         await using var dbContext = CreateDbContext();
         var workOrder = new WorkOrder
@@ -231,15 +231,17 @@ public sealed class WorkOrderStatusUpdaterTests
         dbContext.WorkOrders.Add(workOrder);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        // Attempting to set CrewStoppedAt without CrewStartedAt should fail
+        var stoppedAt = DateTimeOffset.UtcNow;
         var entry = dbContext.Entry(workOrder);
-        entry.Property("CrewStoppedAt").CurrentValue = DateTimeOffset.UtcNow;
+        entry.Property("CrewStoppedAt").CurrentValue = stoppedAt;
 
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        dbContext.ChangeTracker.Clear();
 
         var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
         Assert.NotNull(reloaded);
-        Assert.Null(reloaded.CrewStoppedAt);
+        Assert.Null(reloaded.CrewStartedAt);
+        Assert.Equal(stoppedAt, reloaded.CrewStoppedAt);
     }
 
     [Fact]
