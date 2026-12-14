@@ -158,22 +158,19 @@ jobs:
       - name: Enforce coverage gate (Vitest 5 include-only)
         # Gate on minimum 80% combined average coverage across both workspaces.
         # Uses coverage.include per-vitest 5 config (no coverage.all).
-        # Extracts % from vitest run --coverage output; fails if gate not met.
+        # Extracts statement counts from Vitest's JSON reports; fails if gate not met.
         env:
           COMBINED_COVERAGE_THRESHOLD: 80
         run: |
           echo "::group::Collect coverage summaries"
           # Collect notification-service coverage
-          NS_COVERAGE=$(yarn workspace notification-service test --coverage 2>&1 || true)
-          echo "$NS_COVERAGE" | head -5
+          yarn workspace notification-service test --coverage
           # Collect grid-ops-console coverage
-          GOC_COVERAGE=$(yarn workspace grid-ops-console test --coverage 2>&1 || true)
-          echo "$GOC_COVERAGE" | head -5
+          yarn workspace grid-ops-console test --coverage
           echo "::endgroup::"
 
           echo "::group::Calculate combined coverage"
-          # Extract per-workspace coverage % from vitest output
-          # Notification service uses coverage.include, so we compute from .tmp/coverage
+          # Extract per-workspace statement coverage from the JSON reports
           NS_PCT=0
           GOC_PCT=0
 
@@ -182,12 +179,12 @@ jobs:
             NS_PCT=$(node -e "
             const cov = JSON.parse(require('fs').readFileSync('src/notification-service/coverage/coverage-final.json', 'utf8'));
             let total = 0, covered = 0;
-            ['accountClient.ts','config.ts','index.ts','notificationConsumer.ts','webhookSender.ts'].forEach(k => {
-              const entry = cov[k];
-              if (entry && entry.s) {
-                Object.values(entry.s).forEach(v => { total++; if (v > 0) covered++; });
-              }
+            ['accountClient.ts','config.ts','index.ts','notificationConsumer.ts','webhookSender.ts'].forEach(name => {
+              const entry = cov[require('path').resolve('src/notification-service/src', name)];
+              if (!entry || !entry.s) throw new Error('Missing coverage for ' + name);
+              Object.values(entry.s).forEach(v => { total++; if (v > 0) covered++; });
             });
+            if (total === 0) throw new Error('No notification service statements in coverage report');
             console.log(Math.round(covered/total*100));
             ")
           fi
