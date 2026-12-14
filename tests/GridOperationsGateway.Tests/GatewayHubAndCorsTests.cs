@@ -154,6 +154,9 @@ public sealed class GatewayCorsPreflightTests : IClassFixture<TestWebApplication
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(AllowedOrigin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Contains("GET", response.Headers.GetValues("Access-Control-Allow-Methods"));
+        // The policy now includes AllowCredentials so the negotiate preflight
+        // from SignalR withCredentials=true passes the browser check.
+        Assert.Equal("true", response.Headers.GetValues("Access-Control-Allow-Credentials").Single());
     }
 
     [Fact]

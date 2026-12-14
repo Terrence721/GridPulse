@@ -21,6 +21,7 @@ function createConnection(): HubConnection {
   return new HubConnectionBuilder()
     .withUrl(`${GATEWAY_URL}/hubs/anomaly-feed`, {
       accessTokenFactory: async () => (await loadStoredUser(userManager))?.access_token ?? '',
+      withCredentials: false,
     })
     .withAutomaticReconnect()
     .configureLogging(LogLevel.None)

@@ -17,7 +17,7 @@ public static class GatewayExtensions
         where TBuilder : IHostApplicationBuilder
     {
         builder.Services.AddCors(o => o.AddPolicy(policyName, p =>
-            p.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+            p.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
         return builder;
     }

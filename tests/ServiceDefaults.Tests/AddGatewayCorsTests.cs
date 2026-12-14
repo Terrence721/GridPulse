@@ -33,18 +33,20 @@ public sealed class AddGatewayCorsTests
     }
 
     [Fact]
-    public async Task AddGatewayCors_DoesNotAllowAnyOriginOrCredentials()
+    public async Task AddGatewayCors_DoesNotAllowAnyOriginButSupportsCredentials()
     {
         var builder = TestBuilders.NewApplicationBuilder();
         builder.AddGatewayCors("gateway", ["http://localhost:5173"]);
         using var host = builder.Build();
 
-        // AllowAnyOrigin would defeat the point of listing origins, and the SPA authenticates with a
-        // bearer token rather than cookies, so credentials are deliberately off.
+        // AllowAnyOrigin would defeat the point of listing origins, but we added
+        // AllowCredentials() to the policy so SignalR's default withCredentials=true
+        // can pass the preflight. The SPA still authenticates with a bearer token
+        // rather than cookies.
         var policy = await GetPolicyAsync(host.Services, "gateway");
         Assert.NotNull(policy);
         Assert.False(policy.AllowAnyOrigin);
-        Assert.False(policy.SupportsCredentials);
+        Assert.True(policy.SupportsCredentials);
     }
 
     [Fact]
