@@ -154,7 +154,7 @@ public sealed class DispatcherCanAccessWorkOrders : IClassFixture<TestWebApplica
             StreetName = "Michigan Ave",
             StreetNumber = 100,
             Description = "Tree on primary conductor",
-            AssignedCrew = "Crew 3",
+            AssignedCrew = "Crew3",
             Status = "Open",
             CreatedAt = new DateTimeOffset(2026, 3, 14, 8, 30, 0, TimeSpan.Zero),
             UpdatedAt = new DateTimeOffset(2026, 3, 14, 8, 30, 0, TimeSpan.Zero)
@@ -241,7 +241,7 @@ public sealed class DispatcherCanAccessWorkOrders : IClassFixture<TestWebApplica
             StreetName: "Michigan Ave",
             StreetNumber: 100,
             Description: "Tree on primary conductor",
-            AssignedCrew: "Crew 3"), TestContext.Current.CancellationToken);
+            AssignedCrew: "Crew3"), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }

@@ -75,6 +75,36 @@ public sealed class WorkOrderSeederTests
     }
 
     [Fact]
+    public async Task SeedAsync_WithARosterCrew_AssignsIt()
+    {
+        await using var dbContext = CreateDbContext();
+        var options = CreateSeedOptions();
+        options.AssignedCrew = WorkOrderCrews.Crew3;
+
+        var seeder = new WorkOrderSeeder(dbContext, Options.Create(options));
+
+        await seeder.SeedAsync(TestContext.Current.CancellationToken);
+
+        var workOrder = Assert.Single(dbContext.WorkOrders);
+        Assert.Equal(WorkOrderCrews.Crew3, workOrder.AssignedCrew);
+    }
+
+    [Fact]
+    public async Task SeedAsync_WithAnUnknownCrew_LeavesItUnassigned()
+    {
+        await using var dbContext = CreateDbContext();
+        var options = CreateSeedOptions();
+        options.AssignedCrew = "Crew A";
+
+        var seeder = new WorkOrderSeeder(dbContext, Options.Create(options));
+
+        await seeder.SeedAsync(TestContext.Current.CancellationToken);
+
+        var workOrder = Assert.Single(dbContext.WorkOrders);
+        Assert.Null(workOrder.AssignedCrew);
+    }
+
+    [Fact]
     public async Task SeedAsync_CalledTwice_DoesNotDuplicate()
     {
         await using var dbContext = CreateDbContext();

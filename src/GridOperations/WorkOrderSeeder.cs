@@ -30,6 +30,13 @@ public sealed class WorkOrderSeeder(GridOperationsDbContext dbContext, IOptions<
             return;
         }
 
+        // A host-provided crew is honored only when it is a member of the fixed roster;
+        // an unknown option value leaves the work order unassigned rather than writing a
+        // free-text crew into the database.
+        var assignedCrew = options.AssignedCrew is not null && WorkOrderCrews.All.Contains(options.AssignedCrew)
+            ? options.AssignedCrew
+            : null;
+
         dbContext.WorkOrders.Add(new WorkOrder
         {
             Id = Guid.NewGuid(),
@@ -41,6 +48,7 @@ public sealed class WorkOrderSeeder(GridOperationsDbContext dbContext, IOptions<
             StreetName = options.StreetName,
             StreetNumber = options.StreetNumber,
             Description = options.Description,
+            AssignedCrew = assignedCrew,
             Status = "Reported",
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow

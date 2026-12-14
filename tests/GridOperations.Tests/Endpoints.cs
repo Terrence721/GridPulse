@@ -99,7 +99,7 @@ public class GridOperationsEndpointsTests : IClassFixture<GridOperationsTestWebA
     public async Task Post_WorkOrders_ValidHazardType_CreatesAndReturnsCreated()
     {
         var client = _factory.CreateClient();
-        var request = new CreateWorkOrderRequest("DownedWire", "MTR-100-Main", "ACC-1", "Main St", 100, "Line down", "Crew A");
+        var request = new CreateWorkOrderRequest("DownedWire", "MTR-100-Main", "ACC-1", "Main St", 100, "Line down", "Crew1");
 
         var response = await client.PostAsJsonAsync("/work-orders", request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -110,6 +110,22 @@ public class GridOperationsEndpointsTests : IClassFixture<GridOperationsTestWebA
         Assert.Equal("Reported", created.Status);
         Assert.Equal("DownedWire", created.HazardType);
         Assert.Equal(100, created.StreetNumber);
+        Assert.Equal("Crew1", created.AssignedCrew);
+    }
+
+    [Fact]
+    public async Task Post_WorkOrders_UnknownCrew_ReturnsBadRequest()
+    {
+        var client = _factory.CreateClient();
+        // A crew outside the fixed roster (or a legacy free-text value) is rejected even
+        // though the hazard type is valid, so the API enforces the closed set.
+        var request = new CreateWorkOrderRequest("DownedWire", null, null, null, null, "Line down", "Crew A");
+
+        var response = await client.PostAsJsonAsync("/work-orders", request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("Crew A", body);
     }
 
     [Fact]
@@ -175,7 +191,7 @@ public class GridOperationsEndpointsTests : IClassFixture<GridOperationsTestWebA
     {
         var client = _factory.CreateClient();
         var created = await (await client.PostAsJsonAsync("/work-orders",
-            new CreateWorkOrderRequest("DownedWire", null, null, "Main St", 112, "Line down", "Crew B"),
+            new CreateWorkOrderRequest("DownedWire", null, null, "Main St", 112, "Line down", "Crew2"),
             TestContext.Current.CancellationToken))
             .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
 
