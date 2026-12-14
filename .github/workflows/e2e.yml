@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# Least-privilege token: the only GITHUB_TOKEN consumer is the checkout step.
+# The upload-artifact steps need no extra scopes on a public repo (the default
+# read-only token already covers them), so contents:read is the whole surface.
+permissions:
+  contents: read
+
 jobs:
   e2e:
     name: End-to-End Tests
