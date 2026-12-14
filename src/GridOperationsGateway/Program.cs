@@ -108,6 +108,14 @@ workOrders.MapPatch("/{id:guid}/status", async (Guid id, UpdateWorkOrderStatusRe
     await resp.Content.CopyToAsync(ctx.Response.Body, ct);
 });
 
+workOrders.MapPost("/{id:guid}/session", async (Guid id, SetWorkOrderSessionRequest r, GridOperationsClient c, HttpContext ctx, CancellationToken ct) =>
+{
+    var resp = await c.SetSessionAsync(id, r.Action, ct);
+    ctx.Response.StatusCode = (int)resp.StatusCode;
+    ctx.Response.ContentType = resp.Content.Headers.ContentType?.ToString() ?? "application/json";
+    await resp.Content.CopyToAsync(ctx.Response.Body, ct);
+});
+
 var outages = app.MapGroup("/api/outages").RequireAuthorization(policy => policy.RequireRole("dispatcher", "admin"));
 outages.MapGet("", async (GridOperationsClient c, CancellationToken ct) => await c.GetOutagesAsync(ct));
 outages.MapGet("/{id:guid}", async (Guid id, GridOperationsClient c, CancellationToken ct) =>
