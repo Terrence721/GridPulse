@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import WorkOrderDetail from './WorkOrderDetail'
 
 vi.mock('../../app/gatewayApi.ts', () => ({
   useGetWorkOrderQuery: vi.fn(),
+  useUpdateWorkOrderStatusMutation: vi.fn(),
   useLazyGeocodeAddressQuery: vi.fn(() => [
     vi.fn(),
     {
@@ -15,12 +16,20 @@ vi.mock('../../app/gatewayApi.ts', () => ({
 }))
 
 const { useParams } = await import('react-router-dom')
-const { useGetWorkOrderQuery } = await import('../../app/gatewayApi.ts')
+const { useGetWorkOrderQuery, useUpdateWorkOrderStatusMutation } = await import(
+  '../../app/gatewayApi.ts'
+)
+
+// The mutation hook defaults to a no-op success; individual tests override both halves.
+function defaultMutation() {
+  return [vi.fn(() => ({ unwrap: () => Promise.resolve() })), { isLoading: false, error: null }]
+}
 
 describe('WorkOrderDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     ;(useParams as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'wo-1' })
+    ;(useUpdateWorkOrderStatusMutation as ReturnType<typeof vi.fn>).mockImplementation(defaultMutation)
   })
 
   it('skips querying when id param is missing and renders not found when data is absent', () => {
@@ -295,5 +304,76 @@ describe('WorkOrderDetail', () => {
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
     expect(screen.getByText('540–560 Pine St')).toBeInTheDocument()
     expect(screen.getByText(new Date(detectedAt).toLocaleString())).toBeInTheDocument()
+  })
+
+  function renderWorkOrder(status: string) {
+    ;(useGetWorkOrderQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: {
+        workOrder: {
+          id: 'wo-9',
+          hazardType: 'DownedLine',
+          meterId: 'MTR-9',
+          accountId: 'ACC-9',
+          streetName: 'Main St',
+          streetNumber: 120,
+          description: 'Line down',
+          assignedCrew: null,
+          status,
+          outageId: null,
+          createdAt: '2026-09-17T10:00:00Z',
+          updatedAt: '2026-09-17T10:00:00Z',
+        },
+        outage: null,
+      },
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrderDetail />)
+  }
+
+  it('offers only the legal next statuses from a Reported work order', () => {
+    renderWorkOrder('Reported')
+
+    expect(screen.getByRole('button', { name: 'Dispatched' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ignored' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Closed' })).not.toBeInTheDocument()
+  })
+
+  it('sends the dispatched status change to the gateway', async () => {
+    const updateStatus = vi.fn(() => ({ unwrap: () => Promise.resolve() }))
+    ;(useUpdateWorkOrderStatusMutation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => [updateStatus, { isLoading: false, error: null }],
+    )
+    renderWorkOrder('Reported')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dispatched' }))
+
+    expect(updateStatus).toHaveBeenCalledWith({ id: 'wo-9', status: 'Dispatched' })
+  })
+
+  it('shows the gateway rejection reason when a transition fails', () => {
+    ;(useUpdateWorkOrderStatusMutation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => [
+        vi.fn(),
+        {
+          isLoading: false,
+          error: { status: 'PARSING_ERROR', originalStatus: 400, data: "Cannot transition from 'Reported' to 'Closed'." },
+        },
+      ],
+    )
+    renderWorkOrder('Reported')
+
+    expect(
+      screen.getByRole('alert'),
+    ).toHaveTextContent("Cannot transition from 'Reported' to 'Closed'.")
+  })
+
+  it('offers no actions for a terminal work order', () => {
+    renderWorkOrder('Closed')
+
+    expect(
+      screen.getByText('No further status changes are available for a closed work order.'),
+    ).toBeInTheDocument()
   })
 })
