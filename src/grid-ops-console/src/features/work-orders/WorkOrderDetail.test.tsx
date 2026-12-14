@@ -108,7 +108,7 @@ describe('WorkOrderDetail', () => {
           streetName: 'Elm St',
           streetNumber: 204,
           description: 'Multiple quiet meters',
-          assignedCrew: 'Crew Delta',
+          assignedCrew: 'Crew1',
           status: 'Dispatched',
           outageId: 'out-1',
           createdAt: '2026-09-17T10:00:00Z',
@@ -129,7 +129,7 @@ describe('WorkOrderDetail', () => {
 
     render(<WorkOrderDetail />)
 
-    expect(screen.getByText('Crew Delta')).toBeInTheDocument()
+    expect(screen.getByText('Crew1')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Linked outage' })).toBeInTheDocument()
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
     expect(screen.getByText('200–210 Elm St')).toBeInTheDocument()
@@ -202,7 +202,7 @@ describe('WorkOrderDetail', () => {
           streetName: 'Oak St',
           streetNumber: 300,
           description: 'Tree branch down',
-          assignedCrew: 'Crew Echo',
+          assignedCrew: 'Crew4',
           status: 'Reported',
           outageId: 'out-4',
           createdAt: '2026-09-17T12:00:00Z',
@@ -223,7 +223,7 @@ describe('WorkOrderDetail', () => {
 
     render(<WorkOrderDetail />)
 
-    expect(screen.getByText('Crew Echo')).toBeInTheDocument()
+    expect(screen.getByText('Crew4')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Linked outage' })).toBeInTheDocument()
     expect(screen.getByText('Active')).toBeInTheDocument()
     expect(screen.getByText('300–310 Oak St')).toBeInTheDocument()
@@ -243,7 +243,7 @@ describe('WorkOrderDetail', () => {
           streetName: 'Maple Ave',
           streetNumber: 440,
           description: 'Overheating transformer',
-          assignedCrew: 'Crew Zeta',
+          assignedCrew: 'Crew5',
           status: 'Dispatched',
           outageId: null,
           createdAt,
@@ -278,7 +278,7 @@ describe('WorkOrderDetail', () => {
           streetName: 'Pine St',
           streetNumber: 550,
           description: 'Live wire on sidewalk',
-          assignedCrew: 'Crew Eta',
+          assignedCrew: 'Crew6',
           status: 'Dispatched',
           outageId: 'out-6',
           createdAt: '2026-09-17T15:00:00Z',
@@ -299,7 +299,7 @@ describe('WorkOrderDetail', () => {
 
     render(<WorkOrderDetail />)
 
-    expect(screen.getByText('Crew Eta')).toBeInTheDocument()
+    expect(screen.getByText('Crew6')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Linked outage' })).toBeInTheDocument()
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
     expect(screen.getByText('540–560 Pine St')).toBeInTheDocument()

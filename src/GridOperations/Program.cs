@@ -99,6 +99,14 @@ app.MapPost("/work-orders", async (CreateWorkOrderRequest request, GridOperation
         return Results.BadRequest($"Unknown HazardType '{request.HazardType}'. Valid values: {string.Join(", ", WorkOrderHazardTypes.All)}.");
     }
 
+    // A work order can be created unassigned; but when a crew is named it must come
+    // from the fixed roster so downstream filtering and the expanded-row crew view
+    // can rely on a closed set of values.
+    if (request.AssignedCrew is not null && !WorkOrderCrews.All.Contains(request.AssignedCrew))
+    {
+        return Results.BadRequest($"Unknown AssignedCrew '{request.AssignedCrew}'. Valid values: {string.Join(", ", WorkOrderCrews.All)}.");
+    }
+
     var workOrder = new WorkOrder
     {
         Id = Guid.NewGuid(),

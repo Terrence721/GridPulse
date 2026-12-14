@@ -62,7 +62,7 @@ describe('WorkOrdersList', () => {
         status: 'Dispatched',
         streetNumber: 456,
         streetName: 'Oak Ave',
-        assignedCrew: 'Crew B',
+        assignedCrew: 'Crew2',
         createdAt,
       },
     ]
@@ -78,7 +78,7 @@ describe('WorkOrdersList', () => {
     expect(screen.getByText('Reported')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '123 Main St' })).toBeInTheDocument()
     expect(screen.getByText('—')).toBeInTheDocument()
-    expect(screen.getByText('Crew B')).toBeInTheDocument()
+    expect(screen.getByText('Crew2')).toBeInTheDocument()
     expect(screen.getAllByText(new Date(createdAt).toLocaleString())).toHaveLength(2)
   })
 
@@ -96,7 +96,7 @@ describe('WorkOrdersList', () => {
           status: 'In Progress',
           streetNumber,
           streetName,
-          assignedCrew: 'Crew A',
+          assignedCrew: 'Crew1',
           createdAt: '2024-01-01T00:00:00Z',
         },
       ],

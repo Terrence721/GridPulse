@@ -21,4 +21,9 @@ public sealed class WorkOrderSeedOptions
     public int StreetNumber { get; set; }
 
     public string? Description { get; set; }
+
+    // The field crew to assign the seeded work order to. Omitted means no crew, matching
+    // a freshly reported outage that has not yet been dispatched; a host that wants to
+    // demo the assigned-crew view sets one of the fixed WorkOrderCrews values.
+    public string? AssignedCrew { get; set; }
 }

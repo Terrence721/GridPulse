@@ -166,7 +166,10 @@ var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperati
     .WithEnvironment("WorkOrderSeed__HazardType", "VegetationContact")
     .WithEnvironment("WorkOrderSeed__StreetName", streetName)
     .WithEnvironment("WorkOrderSeed__StreetNumber", startingAddress)
-    .WithEnvironment("WorkOrderSeed__Description", "Vegetation contact: a branch is brushing a live conductor near the transformer.");
+    .WithEnvironment("WorkOrderSeed__Description", "Vegetation contact: a branch is brushing a live conductor near the transformer.")
+    // Assign a roster crew to the seeded row so the console's assigned-crew column and the
+    // expanded-row crew view have a real value to show from the first launch.
+    .WithEnvironment("WorkOrderSeed__AssignedCrew", "Crew1");
 
 var gridOperationsGateway = builder.AddDotnetProject("grid-operations-gateway", "../GridOperationsGateway/GridPulse.GridOperationsGateway.csproj")
     .WithReference(gridOperations)
