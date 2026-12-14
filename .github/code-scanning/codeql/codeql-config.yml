@@ -1,0 +1,13 @@
+# Picked up automatically by github/codeql-action/init when no `config`
+# input is passed (the CodeQL workflow relies on this default).
+#
+# e2e/src/global-setup.ts deliberately sets rejectUnauthorized: false so it can
+# probe the locally-running Aspire/DCP stack, whose endpoints serve a throwaway
+# self-signed dev certificate (no stable CA to trust across a local box and a
+# fresh CI runner — CI trusts the .NET dev cert via `dotnet dev-certs https
+# --trust` + SSL_CERT_DIR instead, and the browser side opts out the same way
+# via Playwright's ignoreHTTPSErrors). That accepted-risk line trips
+# js/disabling-certificate-validation (alert #7), so the file is excluded from
+# analysis while every other rule and file stays in scope.
+paths-ignore:
+  - e2e/src/global-setup.ts

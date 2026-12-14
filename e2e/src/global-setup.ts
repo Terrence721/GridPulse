@@ -21,9 +21,10 @@ function httpGet(url: string, timeoutMs = 10_000): Promise<string> {
     const req = lib.get(
       url,
       // Intentionally tolerates the untrusted self-signed dev cert served by the
-      // local Aspire/DCP stack (no stable CA to trust across local + CI). Suppressed
-      // so CodeQL doesn't flag this accepted-risk line; the rule stays active elsewhere.
-      // codeql-ignore [js/disabling-certificate-validation]
+      // local Aspire/DCP stack (no stable CA to trust across local + CI). This file
+      // is excluded from CodeQL analysis via .github/code-scanning/codeql/codeql-config.yml
+      // (paths-ignore) so the accepted-risk rejectUnauthorized: false does not trip
+      // js/disabling-certificate-validation; the rule stays active for all other code.
       { rejectUnauthorized: false, timeout: timeoutMs },
       (res) => {
         const chunks: Buffer[] = []
