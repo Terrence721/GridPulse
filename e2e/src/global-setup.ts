@@ -20,6 +20,10 @@ function httpGet(url: string, timeoutMs = 10_000): Promise<string> {
     const lib = url.startsWith('https:') ? https : http
     const req = lib.get(
       url,
+      // Intentionally tolerates the untrusted self-signed dev cert served by the
+      // local Aspire/DCP stack (no stable CA to trust across local + CI). Suppressed
+      // so CodeQL doesn't flag this accepted-risk line; the rule stays active elsewhere.
+      // codeql-ignore [js/disabling-certificate-validation]
       { rejectUnauthorized: false, timeout: timeoutMs },
       (res) => {
         const chunks: Buffer[] = []
