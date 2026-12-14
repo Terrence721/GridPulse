@@ -15,7 +15,7 @@ import tailwindcss from '@tailwindcss/vite'
 // BASE_PATH as a build arg. Trailing slashes are normalized away first because
 // Vite requires base to both start and end with exactly one.
 const baseInput = process.env.BASE_PATH ?? ''
-const base = baseInput.replace(/^\/+|\/+$/g)
+const base = baseInput.replace(/^\/+|\/+$/g, '')
 const basePath = base ? `/${base}/` : '/'
 
 export default defineConfig(({ command, mode }) => {
