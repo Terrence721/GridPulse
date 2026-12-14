@@ -128,6 +128,21 @@ describe('gatewayApi and store', () => {
     expect(req.url).toBe('https://gateway.test/api/work-orders/wo-77')
   })
 
+  it('patches the work order status endpoint with the status body', async () => {
+    const fetchMock = mockJsonFetch({ id: 'wo-99', status: 'Dispatched' })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await store.dispatch(
+      gatewayEndpoints.updateWorkOrderStatus.initiate({ id: 'wo-99', status: 'Dispatched' }),
+    )
+
+    expect(result.data).toEqual({ id: 'wo-99', status: 'Dispatched' })
+    const req = getRecordedRequest(fetchMock)
+    expect(req.method).toBe('PATCH')
+    expect(req.url).toBe('https://gateway.test/api/work-orders/wo-99/status')
+    expect(await req.text()).toBe('{"status":"Dispatched"}')
+  })
+
   it('builds geocode query parameters and coerces null address parts to empty strings', async () => {
     const fetchMock = mockJsonFetch({ latitude: 42.3, longitude: -83.0 })
     vi.stubGlobal('fetch', fetchMock)

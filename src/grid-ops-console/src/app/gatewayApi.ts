@@ -5,7 +5,7 @@ import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolk
 import { UserManager, User } from 'oidc-client-ts'
 import { userManager } from '../auth/userManager.ts'
 
-const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || 'http://localhost:5106'
+export const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || 'http://localhost:5106'
 
 // The state-store key oidc-client-ts writes the cached user under:
 // _userStoreKey is "user:{authority}:{client_id}" and the WebStorageStateStore
@@ -17,7 +17,7 @@ function storageKeyFor(manager: UserManager): string {
 // Reads the cached user straight out of the manager's state store rather than getUser(), so
 // that no userLoaded/userSignedOut events fire on every request. Returns undefined when the
 // key is missing or unparsable.
-async function loadStoredUser(manager: UserManager): Promise<User | undefined> {
+export async function loadStoredUser(manager: UserManager): Promise<User | undefined> {
   try {
     const raw = await manager.settings.userStore.get(storageKeyFor(manager))
     return raw ? await User.fromStorageString(raw) : undefined
@@ -134,21 +134,38 @@ export interface GeocodeAddress {
 export const gatewayApi = createApi({
   reducerPath: 'gatewayApi',
   baseQuery: gatewayBaseQuery,
+  tagTypes: ['WorkOrders'],
   endpoints: (builder) => ({
     getWorkOrders: builder.query<WorkOrder[], void>({
       query: () => '/api/work-orders',
+      providesTags: () => ['WorkOrders'],
     }),
     getOutages: builder.query<Outage[], void>({
       query: () => '/api/outages',
     }),
     getWorkOrder: builder.query<WorkOrderDetail, string>({
       query: (id) => `/api/work-orders/${id}`,
+      providesTags: () => ['WorkOrders'],
     }),
     geocodeAddress: builder.query<GeocodeResult, GeocodeAddress>({
       query: ({ streetNumber, streetName }) =>
         `/api/geocode?${new URLSearchParams({ streetNumber: String(streetNumber ?? ''), streetName: String(streetName ?? '') })}`,
     }),
+    updateWorkOrderStatus: builder.mutation<WorkOrder, { id: string; status: string }>({
+      query: ({ id, status }) => ({
+        url: `/api/work-orders/${id}/status`,
+        method: 'PATCH',
+        body: { status },
+      }),
+      invalidatesTags: () => ['WorkOrders'],
+    }),
   }),
 })
 
-export const { useGetWorkOrdersQuery, useGetOutagesQuery, useGetWorkOrderQuery, useLazyGeocodeAddressQuery } = gatewayApi
+export const {
+  useGetWorkOrdersQuery,
+  useGetOutagesQuery,
+  useGetWorkOrderQuery,
+  useLazyGeocodeAddressQuery,
+  useUpdateWorkOrderStatusMutation,
+} = gatewayApi

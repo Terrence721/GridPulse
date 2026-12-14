@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@microsoft/signalr": "catalog:",
     "@reduxjs/toolkit": "catalog:",
     "oidc-client-ts": "catalog:",
     "react": "catalog:",

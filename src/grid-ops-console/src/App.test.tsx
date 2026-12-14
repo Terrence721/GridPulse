@@ -36,6 +36,15 @@ vi.mock('./app/gatewayApi.ts', () => ({
     error: null,
   }),
   useLazyGeocodeAddressQuery: () => [vi.fn()],
+  useUpdateWorkOrderStatusMutation: () => [
+    vi.fn(() => ({ unwrap: () => Promise.resolve() })),
+    { isLoading: false, error: null },
+  ],
+}))
+
+// Keep hub connections out of routing tests: the Outages view consumes this hook.
+vi.mock('./features/outages/useAnomalyFeed.ts', () => ({
+  useAnomalyFeed: () => ({ events: [], status: 'connected' }),
 }))
 
 describe('App routing and guards', () => {

@@ -7,6 +7,11 @@ vi.mock('../../app/gatewayApi.ts', () => ({
   useGetOutagesQuery: vi.fn(),
 }))
 
+// The live feed hook would otherwise build a real hub connection.
+vi.mock('./useAnomalyFeed.ts', () => ({
+  useAnomalyFeed: () => ({ events: [], status: 'connected' }),
+}))
+
 const { useGetOutagesQuery } = await import('../../app/gatewayApi.ts')
 
 describe('OutagesList', () => {
