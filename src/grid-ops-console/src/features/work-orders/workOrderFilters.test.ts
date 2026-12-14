@@ -23,6 +23,8 @@ const WORK_ORDERS: WorkOrder[] = [
     outageId: null,
     createdAt: '2024-01-01T00:00:00Z',
     updatedAt: '2024-01-01T00:00:00Z',
+    crewStartedAt: null,
+    crewStoppedAt: null,
   },
   {
     id: '2',
@@ -37,6 +39,8 @@ const WORK_ORDERS: WorkOrder[] = [
     outageId: null,
     createdAt: '2024-01-01T00:00:00Z',
     updatedAt: '2024-01-01T00:00:00Z',
+    crewStartedAt: null,
+    crewStoppedAt: null,
   },
   {
     id: '3',
@@ -51,6 +55,8 @@ const WORK_ORDERS: WorkOrder[] = [
     outageId: null,
     createdAt: '2024-01-01T00:00:00Z',
     updatedAt: '2024-01-01T00:00:00Z',
+    crewStartedAt: null,
+    crewStoppedAt: null,
   },
 ]
 
