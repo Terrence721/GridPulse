@@ -182,6 +182,45 @@ function WorkOrdersList() {
                     </td>
                   </tr>
                 )}
+                {locationKnown && (
+                  <tr className="border-b border-slate-200 last:border-0 bg-slate-100">
+                    <td colSpan={6} className="px-4 py-3 text-sm text-slate-700 text-center">
+                      {wo.assignedCrew ?? '—'}
+                      {wo.crewStartedAt != null
+                        ? ` • started ${new Date(wo.crewStartedAt).toLocaleTimeString()}`
+                        : ' • not started'}
+                      {wo.crewStoppedAt != null
+                        ? ` • stopped ${new Date(wo.crewStoppedAt).toLocaleTimeString()}`
+                        : ''}
+                      {wo.crewStartedAt != null && wo.crewStoppedAt == null
+                        ? ` • working ${Math.round((new Date().getTime() - new Date(wo.crewStartedAt).getTime()) / 60000)}m`
+                        : ''}
+                      {wo.crewStartedAt != null && wo.crewStoppedAt != null
+                        ? ` • total ${Math.round(((new Date(wo.crewStoppedAt).getTime() - new Date(wo.crewStartedAt).getTime())) / 60000)}m`
+                        : ''}
+                    </td>
+                  </tr>
+                )}
+                {!locationKnown && (
+                  <tr className="border-b border-slate-200 last:border-0 bg-slate-100">
+                    <td colSpan={6} className="px-4 py-3 text-sm text-slate-700 text-center">
+                      {wo.assignedCrew ?? '—'} •
+                      {wo.crewStartedAt != null
+                        ? `started ${new Date(wo.crewStartedAt).toLocaleTimeString()}`
+                        : 'not started'} •
+                      {wo.crewStoppedAt != null
+                        ? `stopped ${new Date(wo.crewStoppedAt).toLocaleTimeString()}`
+                        : ''}
+                      {wo.crewStartedAt != null && wo.crewStoppedAt == null
+                        ? `working ${Math.round((new Date().getTime() - new Date(wo.crewStartedAt).getTime()) / 60000)}m`
+                        : ''}
+                      {wo.crewStartedAt != null && wo.crewStoppedAt != null
+                        ? `for ${Math.round(((new Date(wo.crewStoppedAt).getTime() - new Date(wo.crewStartedAt).getTime())) / 60000)}m total`
+                        : ''
+                      }
+                    </td>
+                  </tr>
+                )}
               </Fragment>
             )
           })}

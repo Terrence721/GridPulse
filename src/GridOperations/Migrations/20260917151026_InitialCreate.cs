@@ -42,7 +42,9 @@ namespace GridPulse.GridOperations.Migrations
                     Status = table.Column<string>(type: "text", nullable: false),
                     OutageId = table.Column<Guid>(type: "uuid", nullable: true),
                     CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
-                    UpdatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
+                    UpdatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                    CrewStartedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                    CrewStoppedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
                 },
                 constraints: table =>
                 {

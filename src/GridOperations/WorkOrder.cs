@@ -14,4 +14,6 @@ public sealed class WorkOrder
     public Guid? OutageId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CrewStartedAt { get; set; }
+    public DateTimeOffset? CrewStoppedAt { get; set; }
 }

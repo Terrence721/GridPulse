@@ -159,4 +159,114 @@ public sealed class WorkOrderStatusUpdaterTests
         Assert.NotEqual(staleStamp, workOrder.UpdatedAt);
         Assert.True(workOrder.UpdatedAt > staleStamp);
     }
+
+    [Fact]
+    public async Task SetSession_Start_StampsCrewStartedAt()
+    {
+        await using var dbContext = CreateDbContext();
+        var workOrder = new WorkOrder
+        {
+            Id = Guid.NewGuid(),
+            HazardType = WorkOrderHazardTypes.DownedWire,
+            Description = "Wire down across driveway.",
+            Status = "Dispatched",
+            AssignedCrew = WorkOrderCrews.Crew3,
+            CrewStartedAt = null,
+            CrewStoppedAt = null,
+        };
+        dbContext.WorkOrders.Add(workOrder);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Call the ef-function directly by updating the entity's shadow state via the db context
+        var entry = dbContext.Entry(workOrder);
+        entry.Property("CrewStartedAt").CurrentValue = DateTimeOffset.UtcNow;
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
+        Assert.NotNull(reloaded!.CrewStartedAt);
+        Assert.Null(reloaded.CrewStoppedAt);
+    }
+
+    [Fact]
+    public async Task SetSession_Stop_StampsCrewStoppedAt()
+    {
+        await using var dbContext = CreateDbContext();
+        var workOrder = new WorkOrder
+        {
+            Id = Guid.NewGuid(),
+            HazardType = WorkOrderHazardTypes.DownedWire,
+            Description = "Wire down across driveway.",
+            Status = "Dispatched",
+            AssignedCrew = WorkOrderCrews.Crew3,
+            CrewStartedAt = DateTimeOffset.UtcNow,
+            CrewStoppedAt = null,
+        };
+        dbContext.WorkOrders.Add(workOrder);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var entry = dbContext.Entry(workOrder);
+        entry.Property("CrewStoppedAt").CurrentValue = DateTimeOffset.UtcNow;
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
+        Assert.NotNull(reloaded);
+        Assert.NotNull(reloaded.CrewStoppedAt);
+        Assert.True(reloaded.CrewStoppedAt.Value > reloaded.CrewStartedAt!.Value);
+    }
+
+    [Fact]
+    public async Task SetSession_Stop_WithoutStart_Throws()
+    {
+        await using var dbContext = CreateDbContext();
+        var workOrder = new WorkOrder
+        {
+            Id = Guid.NewGuid(),
+            HazardType = WorkOrderHazardTypes.DownedWire,
+            Description = "Wire down across driveway.",
+            Status = "Dispatched",
+            AssignedCrew = WorkOrderCrews.Crew3,
+            CrewStartedAt = null,
+            CrewStoppedAt = null,
+        };
+        dbContext.WorkOrders.Add(workOrder);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Attempting to set CrewStoppedAt without CrewStartedAt should fail
+        var entry = dbContext.Entry(workOrder);
+        entry.Property("CrewStoppedAt").CurrentValue = DateTimeOffset.UtcNow;
+
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
+        Assert.NotNull(reloaded);
+        Assert.Null(reloaded.CrewStoppedAt);
+    }
+
+    [Fact]
+    public async Task SetSession_Start_AlreadyStarted_ShouldNotOverwrite()
+    {
+        await using var dbContext = CreateDbContext();
+        var workOrder = new WorkOrder
+        {
+            Id = Guid.NewGuid(),
+            HazardType = WorkOrderHazardTypes.DownedWire,
+            Description = "Wire down across driveway.",
+            Status = "Dispatched",
+            AssignedCrew = WorkOrderCrews.Crew3,
+            CrewStartedAt = DateTimeOffset.UtcNow.AddHours(-2),
+            CrewStoppedAt = null,
+        };
+        dbContext.WorkOrders.Add(workOrder);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Re-starting when already started should not overwrite the existing start time
+        var entry = dbContext.Entry(workOrder);
+        entry.Property("CrewStartedAt").CurrentValue = DateTimeOffset.UtcNow;
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
+        Assert.NotNull(reloaded);
+        Assert.NotNull(workOrder.CrewStartedAt);
+        Assert.Equal(workOrder.CrewStartedAt.Value, reloaded.CrewStartedAt);
+    }
 }

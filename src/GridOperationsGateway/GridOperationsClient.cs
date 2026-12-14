@@ -26,6 +26,9 @@ public sealed class GridOperationsClient(IHttpClientFactory httpClientFactory)
     public Task<HttpResponseMessage> UpdateStatusAsync(Guid id, UpdateWorkOrderStatusRequest request, CancellationToken ct) =>
         Client.PatchAsJsonAsync($"/work-orders/{id}/status", request, ct);
 
+    public Task<HttpResponseMessage> SetSessionAsync(Guid id, string action, CancellationToken ct) =>
+        Client.PostAsJsonAsync($"/work-orders/{id}/session", new { action }, ct);
+
     // Confirmed live (real HTTP round-trip test): GetFromJsonAsync throws
     // HttpRequestException on any non-success status, including 404, rather
     // than returning null - callers wanting 404-to-null passthrough

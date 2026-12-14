@@ -105,6 +105,8 @@ export interface WorkOrder {
   outageId: string | null
   createdAt: string
   updatedAt: string
+  crewStartedAt: string | null
+  crewStoppedAt: string | null
 }
 
 export interface Outage {
@@ -159,6 +161,14 @@ export const gatewayApi = createApi({
       }),
       invalidatesTags: () => ['WorkOrders'],
     }),
+    setWorkOrderSession: builder.mutation<WorkOrder, { id: string; action: string }>({
+      query: ({ id, action }) => ({
+        url: `/api/work-orders/${id}/session`,
+        method: 'POST',
+        body: { action },
+      }),
+      invalidatesTags: () => ['WorkOrders'],
+    }),
   }),
 })
 
@@ -168,4 +178,5 @@ export const {
   useGetWorkOrderQuery,
   useLazyGeocodeAddressQuery,
   useUpdateWorkOrderStatusMutation,
+  useSetWorkOrderSessionMutation,
 } = gatewayApi
