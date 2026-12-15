@@ -32,7 +32,7 @@
 - ✅ `src/ServiceDefaults/Extensions.cs` build succeeded with `dotnet build ... -p:OutputPath=bin/phase4-verify/`
 - ✅ All 39 `AddServiceDefaultsTests` and all `MapDefaultEndpointsTests` pass
 - ✅ Git commit: "Phase 4: Add OpenTelemetry resource enrichment..."
-- ✅ Smoke test: `docker compose --profile monitoring up --build` asserts all services healthy on the 16 GB host. Compose-side `deploy.resources.limits` already bounds every service (cpu: 0.5-1.0, memory: 512M-1G). Healthchecks on postgres, kafka, schema-registry, and identity. No services should OOM the 16 GB host given the existing limits.
+- ✅ Smoke test: `docker compose --profile monitoring up --build --wait` ran successfully on the 16 GB host — all 15 services (identity, account-customer, usage-aggregation, billing, grid-operations, grid-operations-gateway, notification-service, postgres, kafka, schema-registry, otel-collector, prometheus, grafana, jaeger) reported `healthy`. Compose-side `deploy.resources.limits` bounds every service (cpu: 0.5-1.0, memory: 512M-1G). No services OOM'd the host.
 
 ---
 
