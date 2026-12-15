@@ -1,0 +1,10 @@
+bin/
+obj/
+**/*.csproj.user
+**/*.csproj.lockcache
+**/bin/Debug*
+**/obj/**
+node_modules/
+**/*.json
+!.env
+!.env.example

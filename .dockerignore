@@ -1,0 +1,59 @@
+# .dockerignore — applies to every Docker build from the repo root.
+# All GridPulse service images (the six .NET services, MeterSimulator,
+# notification-service and grid-ops-console) use the repository root as
+# their build context, so a single root-level ignore file governs every
+# build. Per-service .dockerignore files elsewhere in the tree have no
+# effect: Docker only honors a .dockerignore at the context root.
+
+# Git + tooling artifacts — never needed inside an image.
+.git/
+.claude/
+.scratch/
+.vscode/
+.editorconfig
+cspell.json
+GridPulse.code-workspace
+GridPulse.slnx
+
+# .NET build output. The Dockerfiles rebuild from source inside the image,
+# so committed bin/obj are stale (and possibly Windows-targeted) — exclude.
+bin/
+obj/
+TestResults/
+coverage/
+# NuGet project lock files are machine-specific; restore regenerates them.
+**/*.csproj.lockcache
+**/*.csproj.user
+
+# Node. The container's `yarn install --immutable` re-resolves from yarn.lock,
+# so the host's node_modules is dead weight in the context.
+node_modules/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/build-state/
+.yarn/install-state.gz
+
+# Prebuilt frontend bundles — the console/notification Dockerfiles rebuild
+# from source; host dist/ output must not leak in. Scoped, not a bare
+# "dist/", so the vendored library dist under src/Identity/wwwroot/lib
+# (shipped by the published Identity image) is preserved.
+src/grid-ops-console/dist/
+src/notification-service/dist/
+
+# Secret material. Never ship host secrets into an image. The committed
+# .env.example is documentation and is intentionally kept.
+.env
+.env.*
+!.env.example
+
+# Local logs and scratch data.
+*.log
+backups/
+acpt_run.log
+ci-smoke3.log
+run-e2e.ps1
+
+# Docs and e2e assets have no role in a service image.
+docs/
+e2e/
+tests/

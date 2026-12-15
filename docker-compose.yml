@@ -1,0 +1,350 @@
+services:
+  postgres:
+    image: postgres:18.6
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=postgres
+      - POSTGRES_PASSWORD_ENCRYPTION=scram-sha-256
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      start_period: 5s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gridpulse-network
+
+  kafka:
+    image: confluentinc/confluent-local:8.4.0
+    environment:
+      - KAFKA_CLUSTER_ID=gridpulse-kafka
+      - KAFKA_NODE_ID=1
+      - KAFKA_PROCESS_ROLES=broker,controller
+      - KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
+      - KAFKA_LOG_DIRS=/var/lib/kafka/data
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+      - KAFKA_HEAP_OPTS=-Xmx1G
+      - KAFKA_NUM_PARTITIONS=1
+      - KAFKA_MIN_INSYNC_REPLICAS=1
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"]
+      start_period: 10s
+      interval: 15s
+      timeout: 10s
+      retries: 6
+    networks:
+      - gridpulse-network
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:8.3.1
+    environment:
+      - SCHEMA_REGISTRY_HOST_NAME=schema-registry
+      - SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS=PLAINTEXT://kafka:9092
+      - USE_LOG4J_2=True
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8081/subjects"]
+      start_period: 5s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  identity:
+    build:
+      context: .
+      dockerfile: src/Identity/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - SmokeTestClient__Secret=${IDENTITY_SMOKE_TEST_CLIENT_SECRET:-smoke-test-client-secret}
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:-m2m-client-secret}
+      - ConsoleClient__Origin=${CONSOLE_ORIGIN:-http://localhost:5107}
+    ports:
+      - "5105:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '></dev/tcp/127.0.0.1/80'"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - gridpulse-network
+
+  account-customer:
+    build:
+      context: .
+      dockerfile: src/AccountCustomer/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__accountsdb=Host=postgres;Database=accountsdb;Username=postgres;Password=${POSTGRES_PASSWORD}
+      - services__identity__http__0=http://identity
+      - services__identity__https__0=http://localhost:5105
+      - AccountSeed__StreetName=${METER_SIMULATOR_STREET_NAME:-Michigan Ave}
+      - AccountSeed__StartingAddress=${METER_SIMULATOR_STARTING_ADDRESS:-100}
+      - AccountSeed__BuildingsPerSide=${METER_SIMULATOR_BUILDINGS_PER_SIDE:-5}
+      - AccountSeed__NotificationWebhookUrl=${NOTIFICATION_WEBHOOK_URL:-http://localhost:9999/webhook}
+    ports:
+      - "5103:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '></dev/tcp/127.0.0.1/80'"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  usage-aggregation:
+    build:
+      context: .
+      dockerfile: src/UsageAggregation/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__gridpulsedb=Host=postgres;Database=gridpulsedb;Username=postgres;Password=${POSTGRES_PASSWORD}
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - services__identity__http__0=http://identity
+      - services__identity__https__0=http://localhost:5105
+    ports:
+      - "5101:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '></dev/tcp/127.0.0.1/80'"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  billing:
+    build:
+      context: .
+      dockerfile: src/Billing/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__gridpulsedb=Host=postgres;Database=gridpulsedb;Username=postgres;Password=${POSTGRES_PASSWORD}
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - Stripe__SecretKey=${STRIPE_SECRET_KEY}
+      - Stripe__WebhookSigningSecret=${STRIPE_WEBHOOK_SIGNING_SECRET}
+    ports:
+      - "5102:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '></dev/tcp/127.0.0.1/80'"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  grid-operations:
+    build:
+      context: .
+      dockerfile: src/GridOperations/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__gridoperationsdb=Host=postgres;Database=gridoperationsdb;Username=postgres;Password=${POSTGRES_PASSWORD}
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - services__identity__http__0=http://identity
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:-m2m-client-secret}
+    ports:
+      - "5104:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '></dev/tcp/127.0.0.1/80'"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      account-customer:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  grid-operations-gateway:
+    build:
+      context: .
+      dockerfile: src/GridOperationsGateway/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - services__identity__http__0=http://identity
+      - services__identity__https__0=http://localhost:5105
+      - GridOperationsGateway__City=${METER_SIMULATOR_CITY:-Lansing}
+      - GridOperationsGateway__ZipCode=${METER_SIMULATOR_ZIP_CODE:-48933}
+      - GridOperationsGateway__AllowedCorsOrigins__0=${CONSOLE_ORIGIN:-http://localhost:5107}
+    ports:
+      - "5106:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '></dev/tcp/127.0.0.1/80'"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      grid-operations:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  meter-simulator:
+    build:
+      context: .
+      dockerfile: src/MeterSimulator/Dockerfile
+    profiles:
+      - simulator
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - services__identity__http__0=http://identity
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:-m2m-client-secret}
+      - MeterSimulator__StreetName=${METER_SIMULATOR_STREET_NAME:-Michigan Ave}
+      - MeterSimulator__StartingAddress=${METER_SIMULATOR_STARTING_ADDRESS:-100}
+      - MeterSimulator__BuildingsPerSide=${METER_SIMULATOR_BUILDINGS_PER_SIDE:-5}
+      - MeterSimulator__City=${METER_SIMULATOR_CITY:-Lansing}
+      - MeterSimulator__ZipCode=${METER_SIMULATOR_ZIP_CODE:-48933}
+      - MeterSimulator__SmokeTest=false
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      account-customer:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/notification-service/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - services__account-customer__http__0=http://account-customer
+      - Webhook__AllowedHosts=${NOTIFICATION_WEBHOOK_ALLOWED_HOSTS:-localhost;127.0.0.1;host.docker.internal}
+      - Webhook__SigningSecret=${WEBHOOK_SIGNING_SECRET}
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      start_period: 5s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      account-customer:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  grid-ops-console:
+    build:
+      context: .
+      dockerfile: src/grid-ops-console/Dockerfile
+      args:
+        VITE_GATEWAY_URL: http://localhost:5106
+        VITE_IDENTITY_URL: http://localhost:5105
+        VITE_CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:-http://localhost:5107}
+    ports:
+      - "5107:80"
+    restart: unless-stopped
+    depends_on:
+      grid-operations-gateway:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.0
+    profiles:
+      - kafka-ui
+    environment:
+      - KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS=kafka:9092
+    ports:
+      - "8082:8080"
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+volumes:
+  postgres-data:
+  kafka-data:
+
+networks:
+  gridpulse-network:
+    driver: bridge

@@ -2,6 +2,17 @@ FROM node:22-alpine AS build
 
 WORKDIR /app
 
+# Build-time VITE_* args: vite inlines these into the bundle at `yarn build`
+# time (see vite.config.ts), so the running SPA needs no runtime env. They
+# have no default here — a deployment that ships the SPA without setting them
+# bakes in the localhost dev fallbacks and the SPA warns at build.
+ARG VITE_GATEWAY_URL
+ARG VITE_IDENTITY_URL
+ARG VITE_CONSOLE_ORIGIN
+ENV VITE_GATEWAY_URL=$VITE_GATEWAY_URL \
+    VITE_IDENTITY_URL=$VITE_IDENTITY_URL \
+    VITE_CONSOLE_ORIGIN=$VITE_CONSOLE_ORIGIN
+
 # Copy root package.json, yarn.lock, .yarnrc.yml and workspace manifests
 COPY package.json yarn.lock .yarnrc.yml ./
 
