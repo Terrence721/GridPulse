@@ -2,7 +2,7 @@
 # ServiceDefaults and Shared projects via relative ProjectReferences, which a
 # per-service context directory can't satisfy, so these builds COPY from the
 # root context (see src/grid-ops-console/Dockerfile, which does the same).
-FROM mcr.microsoft.com/dotnet/sdk:11 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /
 
 # Cacheable layer: copy just the project files so `dotnet restore` is re-run

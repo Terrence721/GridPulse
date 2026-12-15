@@ -8,7 +8,7 @@
 # the runtime image is the ASP.NET one, not the plain dotnet runtime. The
 # Data\*.json embedded resources are picked up because the full project dir
 # is copied above.
-FROM mcr.microsoft.com/dotnet/sdk:11 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /
 
 # Cacheable layer: copy just the project files so `dotnet restore` is re-run
