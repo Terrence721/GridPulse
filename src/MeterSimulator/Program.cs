@@ -5,6 +5,7 @@ using Confluent.SchemaRegistry.Serdes;
 using GridPulse.MeterSimulator;
 using GridPulse.MeterSimulator.Avro;
 using GridPulse.Shared;
+using Polly.Timeout;
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.AddServiceDefaults();
@@ -79,6 +80,16 @@ if (!options.SmokeTest)
         Console.Error.WriteLine($"Could not verify '{configuredAddress}' against the Census geocoding API: {ex.Message}");
         return 0;
     }
+    catch (TimeoutRejectedException ex)
+    {
+        // AddServiceDefaults puts the standard resilience handler on the census client, so a
+        // refused/unreachable endpoint is retried until the total-request timeout fires. Polly then
+        // throws TimeoutRejectedException, which is not an HttpRequestException - catching only the
+        // latter let the failure escape top-level statements and crash the process with the CLR's
+        // unhandled-exception code instead of the degrade-and-continue this startup intends.
+        Console.Error.WriteLine($"Could not verify '{configuredAddress}' against the Census geocoding API: {ex.Message}");
+        return 0;
+    }
 
     if (!isRealAddress)
     {
@@ -96,6 +107,14 @@ if (!options.SmokeTest)
     }
     catch (HttpRequestException ex)
     {
+        Console.Error.WriteLine($"Could not resolve accountId for a configured meter via Account/Customer Service: {ex.Message}");
+        return 0;
+    }
+    catch (TimeoutRejectedException ex)
+    {
+        // Same reason as the census catch above: the account-customer client carries the standard
+        // resilience handler, so an unreachable service surfaces as a timeout rejection rather than
+        // an HttpRequestException.
         Console.Error.WriteLine($"Could not resolve accountId for a configured meter via Account/Customer Service: {ex.Message}");
         return 0;
     }
