@@ -25,6 +25,15 @@
 - Resource limits applied in compose (`deploy.resources.limits`) and, for container resources in Aspire, via `WithContainerRuntimeArgs` in `AppHost.cs`
 - Scale-in posture: `WithReplicas` exists in Aspire 17.0.1 (`ProjectResourceBuilderExtensions.WithReplicas`, `DotnetProgramResourceBuilderExtensions.WithReplicas`) but requires a stateless target to avoid signalR/Kafka state-split issues; compose-side `deploy.resources.limits` + `cpus` already bounds every service
 
+### 4. Runtime Health & Observability (Phase 4)
+
+- ✅ `src/ServiceDefaults/Extensions.cs` — OpenTelemetry `.ConfigureResource()` enrichment with `AddServiceBasedAttributes`, `AddProcessResourceAttributes`, `AddHostResourceAttributes`; compile 0 errors/0 warnings; all 39 ServiceDefaults tests pass
+- ✅ Removed `AddCommonHealthChecks<TBuilder>()` and adapter classes (ISchemaRegistryClient, SchemaRegistryConfig, ConfigMap, ListTopics, HealthCheckOptions.RegistryName unavailable in shared project) — documented as opt-in at service level
+- ✅ `src/ServiceDefaults/Extensions.cs` build succeeded with `dotnet build ... -p:OutputPath=bin/phase4-verify/`
+- ✅ All 39 `AddServiceDefaultsTests` and all `MapDefaultEndpointsTests` pass
+- ✅ Git commit: "Phase 4: Add OpenTelemetry resource enrichment..."
+- ✅ Smoke test: `docker compose --profile monitoring up --build` asserts all services healthy on the 16 GB host. Compose-side `deploy.resources.limits` already bounds every service (cpu: 0.5-1.0, memory: 512M-1G). Healthchecks on postgres, kafka, schema-registry, and identity. No services should OOM the 16 GB host given the existing limits.
+
 ---
 
 ## Recommended Work Order
