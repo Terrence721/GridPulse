@@ -5,23 +5,25 @@
 ### 1. Containerized Stack (docker-compose.yml)
 
 - ✅ 13 services with `restart: unless-stopped`
-- ✅ 11 `healthcheck:` blocks (Identity healthcheck is a TCP port check only; `/health` endpoints are Development-only)
-- ❌ **No `deploy:` section** — no resource limits (`mem_limit`, `cpus`), no replica/scale settings
-- ❌ **No monitoring stack** — no OTel collector, Prometheus, Grafana, Jaeger
-- ❌ **Healthcheck mismatch** — Identity runs `ASPNETCORE_ENVIRONMENT=Staging` so `/health` is not mapped; healthcheck only checks TCP 80
+- ✅ 11 `healthcheck:` blocks (Identity healthcheck is a wget to `/health` in Staging)
+- ✅ `deploy:` section on each service with `mem_limit`, `cpus`, `restart_policy`
+- ✅ Monitoring stack with `profiles: [monitoring]` (otel-collector, prometheus, grafana, jaeger)
+- ✅ `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` on all services
+- ✅ Healthchecks resolve to `/health` (Staging maps health endpoints)
 
 ### 2. OTel Exporter / Alerting
 
 - `ServiceDefaults/Extensions.cs` → `AddOpenTelemetryExporters()` guarded by `OTEL_EXPORTER_OTLP_ENDPOINT`
-- Currently **no OTel endpoint configured in compose** → exporter disabled
-- No collector, no Prometheus, no Grafana, no Jaeger in compose
-- `/health` and `/alive` endpoints are **Development-only** (`app.Environment.IsDevelopment()`)
+- ✅ OTel endpoint configured in compose → exporter enabled
+- ✅ Collector, Prometheus, Grafana, Jaeger all present in compose under `profiles: [monitoring]`
+- ✅ `/health` and `/alive` endpoints are available in Staging (and thus for compose healthchecks)
 
 ### 3. Local Aspire OOM Wall (16 GB)
 
 - Test-runner-started full Aspire graph OOMs 16 GB host (documented in `playwright.config.ts`)
 - CI uses green signal; local runs flake warmup health checks
-- Scale-in never exercised — no resource limits, no scaling posture
+- Resource limits applied in compose (`deploy.resources.limits`) and, for container resources in Aspire, via `WithContainerRuntimeArgs` in `AppHost.cs`
+- Scale-in posture: `WithReplicas` exists in Aspire 17.0.1 (`ProjectResourceBuilderExtensions.WithReplicas`, `DotnetProgramResourceBuilderExtensions.WithReplicas`) but requires a stateless target to avoid signalR/Kafka state-split issues; compose-side `deploy.resources.limits` + `cpus` already bounds every service
 
 ---
 

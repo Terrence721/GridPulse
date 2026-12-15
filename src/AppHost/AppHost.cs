@@ -27,17 +27,31 @@ Console.WriteLine($"[AppHost] entry assembly '{entryAssemblyName}' -> {(isStanda
 // AutoOffsetReset.Earliest consumer replays old invoices (and old-schema messages, which
 // the Avro deserializer throws on) instead of reading only the one this run produced.
 // Fresh containers with no volume are the clean slate a test needs.
-var postgres = builder.AddPostgres("postgres");
+// Resource caps for the infrastructure containers. Aspire 17 has no WithResourceLimits
+// API — the only limit-shaped extension in 17.0.1 is WithContainerRuntimeArgs, whose
+// string[] goes to the container runtime's own run command (docker's --cpus/--memory)
+// rather than to the container's process, which is what a cap needs. They are applied
+// unconditionally because a test run is exactly the graph that hit the 16 GB host wall.
+var postgres = builder.AddPostgres("postgres")
+    .WithContainerRuntimeArgs("--cpus=1.0", "--memory=1g");
 if (isStandaloneAppHost)
 {
     postgres = postgres.WithDataVolume();
 }
-
 var gridpulseDb = postgres.AddDatabase("gridpulsedb");
 var accountsDb = postgres.AddDatabase("accountsdb");
 var gridOperationsDb = postgres.AddDatabase("gridoperationsdb");
 
-var kafka = builder.AddKafka("kafka");
+// The 1g cap mirrors compose's limit, but the heap is stated explicitly here instead of
+// inheriting the JVM default: with no container limit the default max heap is a quarter of
+// the host (about 4 GB on a 16 GB machine), and a quarter of the limit is only 256m. Naming
+// it keeps the broker the same size in both stacks and leaves half the cap for metaspace,
+// direct buffers and page cache. A broker that gets OOM-killed parks kafka and every
+// downstream resource, which is the failure mode described below, so the headroom is
+// deliberate rather than spare.
+var kafka = builder.AddKafka("kafka")
+    .WithEnvironment("KAFKA_HEAP_OPTS", "-Xmx512m -Xms512m")
+    .WithContainerRuntimeArgs("--cpus=1.0", "--memory=1g");
 if (isStandaloneAppHost)
 {
     kafka = kafka.WithDataVolume();
@@ -58,6 +72,7 @@ var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-sc
     .WithEnvironment("SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS", $"PLAINTEXT://{kafka.Resource.InternalEndpoint.Property(EndpointProperty.HostAndPort)}")
     .WithHttpEndpoint(targetPort: 8081, name: "http")
     .WithHttpHealthCheck("/subjects")
+    .WithContainerRuntimeArgs("--cpus=0.5", "--memory=512m")
     .WaitFor(kafka);
 
 // The demo address is a development default, not deployment configuration: 100–109
@@ -121,6 +136,8 @@ var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCu
     .WithEnvironment("AccountSeed__BuildingsPerSide", buildingsPerSide)
     .WithEnvironment("AccountSeed__NotificationWebhookUrl", notificationWebhookUrl);
 
+// Dotnet project resources are launched as processes, not containers, so Aspire's
+// container-only resource-limit API is not valid for this project.
 builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
     .WithReference(gridpulseDb)
     .WaitFor(gridpulseDb)
