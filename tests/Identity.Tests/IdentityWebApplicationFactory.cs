@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.EventLog;
 
 namespace GridPulse.Identity.Tests;
@@ -123,6 +124,14 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
+
+        // The web host logs every request-pipeline hop at Information ("Request starting/finished",
+        // endpoint execution), and across this suite's 111 tests that is thousands of lines of test
+        // host stdout. The C# Dev Kit's live output buffer drops what it cannot render and flags the
+        // run with "Test host output truncated" even though the tests pass. The tests never assert on
+        // log output, so the global minimum sits at Warning: all meaningful diagnostics survive, the
+        // ASP.NET pipeline noise does not.
+        builder.ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
 
         builder.ConfigureTestServices(services =>
         {
