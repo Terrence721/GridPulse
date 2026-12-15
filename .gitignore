@@ -47,6 +47,10 @@ yarn-error.log*
 ## Docker
 docker-compose.override.yml
 
+## DR/backup export directories
+kafka-backups/
+identity-secrets/
+
 ## Editors / OS
 .idea/
 *.swp
