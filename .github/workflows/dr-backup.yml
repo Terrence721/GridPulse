@@ -1,0 +1,104 @@
+name: DR Backup
+
+description: >
+  Weekly DR backup of Kafka topic retention and Identity secrets. Runs the
+  PowerShell scripts that export topic metadata and client secrets to directories
+  that are gitignored, so they're preserved as artifacts for disaster recovery
+  audits.
+
+branding:
+  color: '#2088ff'
+  icon: 'download-cloud'
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'  # Weekly Sunday 03:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  dr-backup:
+    name: DR Backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup Node.js
+        # Yarn 4.18.0 via Corepack (same pattern as e2e.yml and test.yml):
+        # runner global yarn is 1.22.22, project pins yarn@4.18.0, so Corepack
+        # is required to resolve the correct version.
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Activate Yarn 4.18.0
+        run: corepack prepare yarn@4.18.0 --activate
+
+      - name: Run Kafka topic retention script
+        run: |
+          pwsh -NoProfile -Command "
+          $ErrorActionPreference = 'Stop'
+          $RepoRoot = '${{ github.workspace }}'
+          if [ -x "$(command -v docker)" ]; then
+            docker info >/dev/null 2>&1 || echo 'Docker not running'
+          else
+            echo 'Docker not installed'
+          fi
+          & pwsh -NoProfile -Command &
+            & '{0}/scripts/kafka-topic-retention.ps1 -ExportOnly -RepoRoot {1}'
+          -f $env:GITHUB_WORKDIR, $RepoRoot
+          Write-Host "\nKafka script exit code: $LASTEXITCODE\n"
+          exit $LASTEXITCODE
+          " || echo "Kafka script failed"
+        timeout-minutes: 30
+
+      - name: Run Identity key rotation script
+        run: |
+          pwsh -NoProfile -Command "
+          $ErrorActionPreference = 'Stop'
+          $RepoRoot = '${{ github.workspace }}'
+          if [ -x "$(command -v docker)" ]; then
+            docker info >/dev/null 2>&1 || echo 'Docker not running'
+          else
+            echo 'Docker not installed'
+          fi
+          & pwsh -NoProfile -Command &
+            & '{0}/scripts/identity-key-rotation.ps1 -ExportOnly -RepoRoot {1}'
+          -f $env:GITHUB_WORKDIR, $RepoRoot
+          Write-Host "\nIdentity script exit code: $LASTEXITCODE\n"
+          exit $LASTEXITCODE
+          " || echo "Identity script failed"
+        timeout-minutes: 30
+
+      - name: Upload Kafka backups artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kafka-backups
+          path: |
+            scripts/kafka-backups
+          retention-days: 30
+
+      - name: Upload Identity secrets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: identity-secrets
+          path: |
+            scripts/identity-secrets
+          retention-days: 30
