@@ -3,7 +3,7 @@ services:
     image: postgres:18.6
     environment:
       - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env - compose sends it to both postgres and every ConnectionStrings entry}
       - POSTGRES_DB=postgres
       - POSTGRES_PASSWORD_ENCRYPTION=scram-sha-256
     volumes:
@@ -73,8 +73,12 @@ services:
       dockerfile: src/Identity/Dockerfile
     environment:
       - ASPNETCORE_ENVIRONMENT=Staging
-      - SmokeTestClient__Secret=${IDENTITY_SMOKE_TEST_CLIENT_SECRET:-smoke-test-client-secret}
-      - M2MClient__Secret=${M2M_CLIENT_SECRET:-m2m-client-secret}
+      # No compose-side fallback on purpose. An inline `:-smoke-test-client-secret` default here
+      # would be the exact value src/Identity/Program.cs refuses outside Development, so the stack
+      # would start, exit 1, and restart forever behind `restart: unless-stopped` - a healthcheck
+      # failure with no cause in it. `:?` fails at `docker compose up` instead, naming the key.
+      - SmokeTestClient__Secret=${IDENTITY_SMOKE_TEST_CLIENT_SECRET:?IDENTITY_SMOKE_TEST_CLIENT_SECRET must be set to a real secret in .env - the committed placeholder value is refused by Identity outside Development}
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:?M2M_CLIENT_SECRET must be set to a real secret in .env - a deployment that does not use the grid-ops-m2m client should delete this line instead}
       - ConsoleClient__Origin=${CONSOLE_ORIGIN:-http://localhost:5107}
     ports:
       - "5105:80"
@@ -159,8 +163,14 @@ services:
       - ConnectionStrings__gridpulsedb=Host=postgres;Database=gridpulsedb;Username=postgres;Password=${POSTGRES_PASSWORD}
       - ConnectionStrings__kafka=kafka:9092
       - services__schema-registry__http__0=http://schema-registry:8081
-      - Stripe__SecretKey=${STRIPE_SECRET_KEY}
-      - Stripe__WebhookSigningSecret=${STRIPE_WEBHOOK_SIGNING_SECRET}
+      # Both Stripe values are required rather than defaulted. Unset, they interpolate to empty
+      # strings and Billing's own AddValidatedOptions gate exits 1 with no hint about .env; worse,
+      # a copy of .env.example carried values that looked deliberate but matched nothing, so the
+      # stack would run all day against a Stripe key that was never real. `:?` names the key at
+      # `docker compose up`, and the values in .env.example match SecretPlaceholders so Billing's
+      # non-Development guard refuses them if someone copies the file and forgets to change them.
+      - Stripe__SecretKey=${STRIPE_SECRET_KEY:?STRIPE_SECRET_KEY must be set to a real Stripe secret key in .env}
+      - Stripe__WebhookSigningSecret=${STRIPE_WEBHOOK_SIGNING_SECRET:?STRIPE_WEBHOOK_SIGNING_SECRET must be set to the real webhook signing secret in .env}
     ports:
       - "5102:80"
     restart: unless-stopped
@@ -190,7 +200,10 @@ services:
       - ConnectionStrings__kafka=kafka:9092
       - services__schema-registry__http__0=http://schema-registry:8081
       - services__identity__http__0=http://identity
-      - M2MClient__Secret=${M2M_CLIENT_SECRET:-m2m-client-secret}
+      # Same required key as identity's: this service presents the grid-ops-m2m credential, so it
+      # must carry the same real value. `:?` fails here too (compose evaluates eagerly), which
+      # names this service as a holder of the secret rather than only identity.
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:?M2M_CLIENT_SECRET must be set to a real secret in .env - a deployment that does not use the grid-ops-m2m client should delete this line instead}
     ports:
       - "5104:80"
     restart: unless-stopped
@@ -259,7 +272,7 @@ services:
       - ConnectionStrings__kafka=kafka:9092
       - services__schema-registry__http__0=http://schema-registry:8081
       - services__identity__http__0=http://identity
-      - M2MClient__Secret=${M2M_CLIENT_SECRET:-m2m-client-secret}
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:?M2M_CLIENT_SECRET must be set to a real secret in .env - a deployment that does not use the grid-ops-m2m client should delete this line instead}
       - MeterSimulator__StreetName=${METER_SIMULATOR_STREET_NAME:-Michigan Ave}
       - MeterSimulator__StartingAddress=${METER_SIMULATOR_STARTING_ADDRESS:-100}
       - MeterSimulator__BuildingsPerSide=${METER_SIMULATOR_BUILDINGS_PER_SIDE:-5}
@@ -289,7 +302,7 @@ services:
       - services__schema-registry__http__0=http://schema-registry:8081
       - services__account-customer__http__0=http://account-customer
       - Webhook__AllowedHosts=${NOTIFICATION_WEBHOOK_ALLOWED_HOSTS:-localhost;127.0.0.1;host.docker.internal}
-      - Webhook__SigningSecret=${WEBHOOK_SIGNING_SECRET}
+      - Webhook__SigningSecret=${WEBHOOK_SIGNING_SECRET:?WEBHOOK_SIGNING_SECRET must be set in .env - notification-service signs outbound webhook posts with it and refuses to start without one}
     ports:
       - "8080:8080"
     restart: unless-stopped

@@ -38,7 +38,18 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
     /// </summary>
     public const string CodeVerifier = "gridpulse-test-verifier-00000000000000000000000";
 
-    /// <summary>What Config.cs hashes into grid-ops-console-smoke-test's client secret.</summary>
+    /// <summary>
+    /// What Config.cs hashes into grid-ops-console-smoke-test's client secret.
+    ///
+    /// Deliberately a literal, and deliberately a different literal from
+    /// <see cref="GridPulse.Shared.SecretPlaceholders.IdentitySmokeTestClientSecret"/>:
+    /// a test needs a fixed value it can hash, redeem and assert against, so it cannot come from
+    /// the machine's environment (a developer's AppHost override would silently change what the
+    /// suite proves). It is not a credential in the deployment sense - it never leaves the test
+    /// process, and the host it is planted in runs in Development, where Program.cs keeps the
+    /// placeholder gate closed. Anything outside Development that presents this exact value is
+    /// refused by the same startup gate, so the literal cannot walk into a real deployment.
+    /// </summary>
     public const string SmokeClientSecret = "gridpulse-test-smoke-secret";
 
     /// <summary>Scopes the console client is configured to ask for.</summary>
@@ -101,6 +112,12 @@ public sealed class IdentityWebApplicationFactory : WebApplicationFactory<Progra
 
     static IdentityWebApplicationFactory()
     {
+        // The secret is planted before the host is built: AddValidatedOptions runs ValidateOnStart on
+        // the builder and Config.cs throws outright without SmokeTestClient:Secret, so a host with no
+        // value never reaches ConfigureServices. Setting it here (rather than reading it from the
+        // machine) keeps the suite deterministic: a developer's AppHost override must not silently
+        // change what the tests hash, redeem and assert. ASPNETCORE_ENVIRONMENT stays Development so
+        // the host is not held to Program.cs's deployment gate, which refuses placeholder secrets.
         Environment.SetEnvironmentVariable("SmokeTestClient__Secret", SmokeClientSecret);
         Environment.SetEnvironmentVariable("ASPNET" + "CORE_ENVIRONMENT", Environments.Development);
     }

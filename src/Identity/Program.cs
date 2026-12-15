@@ -33,6 +33,26 @@ if (!builder.Environment.IsDevelopment())
             "SmokeTestClient:Secret carries a real secret, then restart.");
         return 1;
     }
+
+    // M2MClient:Secret gets the same gate, but the check is conditional in the other direction
+    // because the key is optional by design: Config.cs appends the grid-ops-m2m client only when
+    // the key is present, and the test hosts plus standalone launches depend on that absent-state.
+    // So an absent key stays the normal two-client startup, and only a *present* key that still
+    // carries the placeholder is refused. This matters more than the smoke gate: grid-ops-m2m is
+    // the credential MeterSimulator and GridOperations actually present to mint tokens against a
+    // running system, so a deployment left on the committed value is running on a public secret.
+    var m2mSecret = builder.Configuration["M2MClient:Secret"];
+    if (!string.IsNullOrEmpty(m2mSecret)
+        && string.Equals(m2mSecret, SecretPlaceholders.IdentityM2MClientSecret, StringComparison.Ordinal))
+    {
+        Console.Error.WriteLine(
+            "Startup refused: Identity is running on the committed M2M client-secret placeholder. " +
+            "Override the AppHost's m2m-client-secret (user-secrets or --params-file locally; a " +
+            "vault or platform secret store in a deployment) so M2MClient:Secret carries a real " +
+            "secret, then restart. Leaving M2MClient:Secret unset instead keeps the two-client " +
+            "set and disables the M2M callers entirely.");
+        return 1;
+    }
 }
 
 app.MapDefaultEndpoints();
