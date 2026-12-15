@@ -1,0 +1,83 @@
+name: PR Check
+
+description: Validate git state and project configuration before creating a PR.
+# This workflow runs on pull request events and provides a gate that verifies
+# the working tree is clean, required scripts are present, and key configurations
+# are in place — supporting the manual PR workflow (no gh CLI).
+#
+# The GridPulse PR workflow requires:
+#   1. Open PR by hand from the push link
+#   2. Delete merged origin/ branches explicitly
+# This job flags common oversights so the contributor can address them before
+# opening the PR.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check-state:
+    name: Check PR State
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify working tree is clean
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Working tree has uncommitted changes:"
+            git status --porcelain
+            exit 1
+          fi
+          echo "Working tree is clean ✓"
+
+      - name: Verify DR backup scripts exist
+        run: |
+          if [ ! -f scripts/identity-key-rotation.ps1 ]; then
+            echo "::error::Missing: scripts/identity-key-rotation.ps1"
+            exit 1
+          fi
+          if [ ! -f scripts/kafka-topic-retention.ps1 ]; then
+            echo "::error::Missing: scripts/kafka-topic-retention.ps1"
+            exit 1
+          fi
+          echo "DR backup scripts present ✓"
+
+      - name: Verify .gitignore protects secrets
+        run: |
+          if grep -q 'kafka-backups/' .gitignore && grep -q 'identity-secrets/' .gitignore; then
+            echo ".gitignore protects kafka-backups/ and identity-secrets/ ✓"
+          else
+            echo "::warning::.gitignore may be missing kafka-backups/ or identity-secrets/"
+          fi
+
+      - name: Verify .env exists (not committed)
+        run: |
+          if [ -f .env ]; then
+            echo ".env present (should be gitignored) ✓"
+          else
+            echo "::warning::.env not found — secrets may need to be set"
+          fi
+
+      - name: Verify main branch is up to date
+        run: |
+          git fetch origin
+          if [ "$(git rev-parse main)" = "$(git rev-parse origin/main)" ]; then
+            echo "main is up to date with origin/main ✓"
+          else
+            echo "::warning::main is behind origin/main — consider 'git pull' before branching"
+          fi
+
+      - name: Report check results
+        run: |
+          echo "=== PR State Check Complete ==="
+          echo "If no errors above, you're ready to open a PR manually:"
+          echo "  1. Push the branch"
+          echo "  2. Use the push link to create the PR"
+          echo "  3. After merge, delete origin/ branches explicitly"
