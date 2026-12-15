@@ -13,8 +13,17 @@ ENV VITE_GATEWAY_URL=$VITE_GATEWAY_URL \
     VITE_IDENTITY_URL=$VITE_IDENTITY_URL \
     VITE_CONSOLE_ORIGIN=$VITE_CONSOLE_ORIGIN
 
-# Copy root package.json, yarn.lock, .yarnrc.yml and workspace manifests
+# Copy the root manifests AND every workspace manifest, at the paths the root
+# package.json declares them under. `yarn install --immutable` resolves the whole
+# workspace tree before installing: with a declared workspace directory absent,
+# Yarn has to rewrite yarn.lock to drop that workspace's resolutions, and
+# --immutable forbids that (YN0028: "The lockfile would have been modified by
+# this install"). Manifests first, sources second, so the install layer is cached
+# against dependency changes only.
 COPY package.json yarn.lock .yarnrc.yml ./
+COPY src/grid-ops-console/package.json ./src/grid-ops-console/
+COPY src/notification-service/package.json ./src/notification-service/
+COPY e2e/package.json ./e2e/
 
 # Activate Yarn 4.18.0 and install all workspaces immutably
 RUN corepack enable && \
@@ -22,18 +31,18 @@ RUN corepack enable && \
     yarn install --immutable
 
 # Copy the console workspace and build it
-COPY src/grid-ops-console ./grid-ops-console
+COPY src/grid-ops-console ./src/grid-ops-console
 RUN yarn workspace grid-ops-console build
 
 # Copy the notification service and build it
-COPY src/notification-service ./notification-service
+COPY src/notification-service ./src/notification-service
 RUN yarn workspace notification-service build
 
 # Production stage: serve the built bundle with nginx
 FROM nginx:alpine AS production
 
 # Copy the console's dist/ and nginx template into the image
-COPY --from=0 /app/grid-ops-console/dist /usr/share/nginx/html
+COPY --from=0 /app/src/grid-ops-console/dist /usr/share/nginx/html
 COPY src/grid-ops-console/nginx.conf.template /etc/nginx/templates/nginx.conf.template
 
 # Substitute BASE_PATH via envsubst if set at container start.
