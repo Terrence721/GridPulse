@@ -463,14 +463,19 @@ services:
       # scraping it from the host reaches the collector's self-metrics.
       - "8888:8888"  # collector internal telemetry
       - "9464:9464"  # Prometheus exporter (gridpulse metrics)
-    healthcheck:
-      # The collector image has no shell at all - `--entrypoint sh` returns
-      # exec: "sh": executable file not found in $PATH (exit 127) - so no
-      # command-based probe can work here, and a probe that cannot run is worse
-      # than none: it reports a healthy-looking container as permanently unhealthy.
-      # The collector is a leaf (no service has depends_on on it), so leaving it
-      # unhealthchecked cannot park anything else at "Created". Its startup failures
-      # are loud instead: it exits 1 and `compose ps` shows Exited (1).
+    # Deliberately no healthcheck. The collector image has no shell at all -
+    # `--entrypoint sh` returns exec: "sh": executable file not found in $PATH
+    # (exit 127) - so no command-based probe can run, and a probe that cannot run
+    # is worse than none: it reports a working container as permanently unhealthy.
+    # The collector is a leaf (no service has depends_on on it), so leaving it
+    # unhealthchecked cannot park anything else at "Created". Its startup failures
+    # are loud instead: it exits 1 and `compose ps` shows Exited (1).
+    #
+    # The key itself must be absent, not left empty. `healthcheck:` with only
+    # comments beneath it parses as null, and compose rejects the file outright:
+    #   validating docker-compose.yml: services.otel-collector.healthcheck must be a mapping
+    # which fails every service in the file, not just this one - the whole stack
+    # refuses to start, including the services that were already healthy.
     networks:
       - gridpulse-network
 

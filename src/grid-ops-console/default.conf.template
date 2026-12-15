@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+# default.conf.template - serves the built console bundle as a static SPA.
+#
+# THIS IS A SERVER SNIPPET, NOT A WHOLE NGINX CONFIG. The nginx image's
+# /etc/nginx/nginx.conf already supplies events{}, http{} and the
+# `include /etc/nginx/conf.d/*.conf;` line inside http{}, so anything dropped
+# into conf.d is parsed at *http* level. This file used to carry its own
+# `events {}` and `http {}` wrappers, and nginx aborted on every start:
+#   [emerg] 1#1: "events" directive is not allowed here in /etc/nginx/conf.d/default.conf:17
+#   nginx: [emerg] "events" directive is not allowed here in /etc/nginx/conf.d/default.conf:17
+# The compose service then sat in `Restarting (1)` while the entrypoint's last
+# line still read "Configuration complete; ready for start up" - a config that
+# nginx refused, dressed up as a successful start.
+#
+# The file NAME carried the second half of the bug. The image's entrypoint
+# renders /etc/nginx/templates/<name>.template to /etc/nginx/conf.d/<name>.conf,
+# so a template named nginx.conf.template produced conf.d/nginx.conf next to the
+# image's own conf.d/default.conf, whose stock `server { listen 80; ... root
+# /usr/share/nginx/html; }` stayed active and won :80 - the container would have
+# served the "Welcome to nginx" page even after the parse was fixed. Named
+# default.conf.template, envsubst replaces the stock file instead of adding a
+# competing listener to it.
+#
+# The placeholder is ${NGINX_BASE_PATH}, matching vite.config.ts's BASE_PATH
+# (vite bakes the same prefix into the asset URLs in index.html). It is empty in
+# every build in this repo - compose passes no BASE_PATH - so the root-path form
+# below is the only shape exercised by the compose smoke test and CI.
+
+server {
+    listen 80;
+    server_name localhost;
+
+    # The built bundle, copied here by the Dockerfile's production stage.
+    root /usr/share/nginx/html;
+    index index.html;
+
+    proxy_read_timeout 300s;
+
+    # Static assets from vite build: serve straight from disk, cache hard. The
+    # bundle's own chunk names are content-hashed, so a 404 here is a real miss
+    # rather than something to paper over with the SPA fallback.
+    location ~* \.(?:js|css|png|jpg|jpeg|svg|ico|webp|woff|woff2|ttf|eot)$ {
+        try_files $uri =404;
+        add_header Cache-Control "max-age=31536000, public";
+        expires 365d;
+    }
+
+    # SPA fallback: BrowserRouter navigation to /work-orders, /outages,
+    # /work-orders/:id, /callback etc. has no file behind it, so those paths
+    # resolve to index.html and the router takes over client-side. The compose
+    # healthcheck probes / and reads the HTML back, which is what this covers.
+    location ${NGINX_BASE_PATH}/ {
+        try_files $uri $uri/ ${NGINX_BASE_PATH}/index.html;
+    }
+}

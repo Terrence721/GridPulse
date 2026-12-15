@@ -41,19 +41,35 @@ RUN yarn workspace notification-service build
 # Production stage: serve the built bundle with nginx
 FROM nginx:alpine AS production
 
-# Copy the console's dist/ and nginx template into the image
+# Copy the console's dist/ and the nginx server snippet into the image.
+#
+# Named default.conf.template, not nginx.conf.template: the image's entrypoint
+# renders /etc/nginx/templates/<name>.template to /etc/nginx/conf.d/<name>.conf,
+# so the old name wrote conf.d/nginx.conf *beside* the stock conf.d/default.conf
+# instead of replacing it. That stock file has its own `server { listen 80; }`, so
+# it kept its claim on :80 and would have answered the console's port with the
+# "Welcome to nginx" page.
 COPY --from=0 /app/src/grid-ops-console/dist /usr/share/nginx/html
-COPY src/grid-ops-console/nginx.conf.template /etc/nginx/templates/nginx.conf.template
+COPY src/grid-ops-console/default.conf.template /etc/nginx/templates/default.conf.template
 
-# Substitute BASE_PATH via envsubst if set at container start.
-# If BASE_PATH is empty, the template's root-path config stays active,
-# matching the dev server and e2e suite default CONSOLE_URL.
-ARG BASE_PATH
-RUN if [ -n "$BASE_PATH" ]; then \
-      NGINX_ENVSUBST_BASE_PATH=$BASE_PATH envsubst < /etc/nginx/templates/nginx.conf.template > /etc/nginx/conf.d/default.conf; \
-    else \
-      cp /etc/nginx/templates/nginx.conf.template /etc/nginx/conf.d/default.conf; \
-    fi
+# BASE_PATH (matching vite.config.ts's BASE_PATH) becomes the nginx-side prefix.
+# It is baked in as a real, possibly-empty ENV rather than left unset: the
+# image's 20-envsubst-on-templates.sh substitutes only the names it finds via
+# ${!NGINX_*}, so an unset variable would leave a literal ${NGINX_BASE_PATH} in
+# the rendered conf and nginx would fail to parse it. Set-but-empty substitutes
+# to nothing, which is the root-path form every build here uses.
+ARG BASE_PATH=""
+ENV NGINX_BASE_PATH=${BASE_PATH}
+
+# Render once at build time and validate it. `nginx -t` is the reason the previous
+# config cannot regress silently: the old template's top-level `events {}`/`http {}`
+# wrappers parse fine as a text file and fail only when nginx starts, which showed
+# up as the compose service looping in `Restarting (1)` behind an entrypoint that
+# had just printed "Configuration complete; ready for start up". Here the same
+# mistake stops the build.
+RUN envsubst '${NGINX_BASE_PATH}' \
+      < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf \
+    && nginx -t
 
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
