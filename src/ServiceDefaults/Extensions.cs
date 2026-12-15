@@ -4,10 +4,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ServiceDiscovery;
+using System.Diagnostics;
 using Polly;
 using Polly.Retry;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 namespace Microsoft.Extensions.Hosting;
@@ -90,6 +92,14 @@ public static class Extensions
                     // Uncomment the following line to enable gRPC instrumentation (requires the OpenTelemetry.Instrumentation.GrpcNetClient package)
                     //.AddGrpcClientInstrumentation()
                     .AddHttpClientInstrumentation();
+            })
+            .ConfigureResource(resource =>
+            {
+                resource.AddService(builder.Environment.ApplicationName);
+                resource.AddAttributes([
+                    new KeyValuePair<string, object>("host.name", Environment.MachineName),
+                    new KeyValuePair<string, object>("process.pid", Process.GetCurrentProcess().Id)
+                ]);
             });
 
         builder.AddOpenTelemetryExporters();
@@ -113,7 +123,7 @@ public static class Extensions
         //       .UseAzureMonitor();
         //}
 
-         // The OTLP exporter defaults to localhost:4317 when no endpoint is configured.
+        // The OTLP exporter defaults to localhost:4317 when no endpoint is configured.
         // If the user explicitly sets OTEL_EXPORTER_OTLP_ENDPOINT, the gate in
         // AddOpenTelemetryExporters will add the exporter; otherwise the library
         // default takes effect.
