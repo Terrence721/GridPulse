@@ -53,7 +53,16 @@ acpt_run.log
 ci-smoke3.log
 run-e2e.ps1
 
-# Docs and e2e assets have no role in a service image.
+# Docs and test assets have no role in a service image.
 docs/
-e2e/
 tests/
+
+# e2e/ holds Playwright specs, fixtures and its own browser artifacts — none of it
+# belongs in a service image. But the root package.json declares e2e as a workspace,
+# and the Node Dockerfiles' `yarn install --immutable` fails with YN0028 unless every
+# declared workspace's manifest is present in the context. So exclude the contents and
+# re-include the manifest: `e2e/*` skips the children, `!e2e/package.json` adds the one
+# file back. (A bare `e2e/` cannot be undone by a later `!e2e/package.json` — Docker
+# never descends into a pruned directory.)
+e2e/*
+!e2e/package.json

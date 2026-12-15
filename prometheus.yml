@@ -5,7 +5,11 @@ global:
 scrape_configs:
   - job_name: 'gridpulse'
     static_configs:
-      - targets: ['otel-collector:8888']
+      # 9464 is the collector's prometheus *exporter*. 8888 on the same container
+      # is the collector's internal telemetry, which is a different endpoint - and
+      # exporting on 8888 too is what made the collector exit 1 with
+      # "bind: address already in use". See otel-collector-config.yaml.
+      - targets: ['otel-collector:9464']
     metrics_path: '/metrics'
     scheme: http
 

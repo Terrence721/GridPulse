@@ -9,11 +9,30 @@ receivers:
 processors:
   batch:
     timeout: 10s
+    # Both sizes are stated because the batch processor requires
+    # send_batch_max_size >= send_batch_size, and its default send_batch_size is 8192.
+    # Setting only max=1024 left max *below* the default and the collector refused to
+    # start at all: "processors::batch: send_batch_max_size must be greater or equal to
+    # send_batch_size". Stating both keeps the intended 1024-record cap and makes it
+    # the value the validation is actually comparing.
+    send_batch_size: 1024
     send_batch_max_size: 1024
 
 exporters:
   prometheus:
-    endpoint: "0.0.0.0:8888"
+    # 9464, not 8888. The collector already binds 8888 for its *own* internal
+    # telemetry, and does that before it starts the pipelines, so an exporter on
+    # 8888 collides with the collector itself:
+    #   Serving metrics {"address": ":8888", "metrics level": "Normal"}
+    #   Failed to start component {"error": "listen tcp 0.0.0.0:8888: bind:
+    #     address already in use", "type": "Exporter", "id": "prometheus"}
+    #   Error: cannot start pipelines: ...
+    # Reproduced standalone with no prometheus container running, so it is not the
+    # scrape job reaching in - the process fights itself, and the container exits 1.
+    # 9464 is the OTel conventions port for the Prometheus exporter, and the same
+    # config with only this number changed starts cleanly ("Everything is ready.
+    # Begin running and processing data."). prometheus.yml scrapes 9464 to match.
+    endpoint: "0.0.0.0:9464"
     namespace: "gridpulse"
     const_labels:
       env: "dev"
