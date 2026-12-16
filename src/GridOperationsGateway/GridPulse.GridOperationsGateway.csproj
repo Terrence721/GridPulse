@@ -9,7 +9,7 @@
     <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
     <PackageReference Include="Confluent.SchemaRegistry.Serdes.Avro" Version="2.15.1" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
-    <PackageReference Include="Aspire.Confluent.Kafka" Version="17.0.1" />
+    <PackageReference Include="Aspire.Confluent.Kafka" Version="17.0.2" />
   </ItemGroup>
 
   <PropertyGroup>
