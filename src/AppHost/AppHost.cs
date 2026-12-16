@@ -156,9 +156,13 @@ builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj")
     .WaitFor(kafka)
     .WithReference(schemaRegistry.GetEndpoint("http"))
     .WaitFor(schemaRegistry)
+    .WithReference(identity)
+    .WaitFor(identity)
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("Stripe__SecretKey", stripeSecretKey)
-    .WithEnvironment("Stripe__WebhookSigningSecret", stripeWebhookSecret);
+    .WithEnvironment("Stripe__WebhookSigningSecret", stripeWebhookSecret)
+    .WithEnvironment("services__identity__http__0", "http://localhost:5000")
+    .WithEnvironment("services__identity__https__0", "https://localhost:5001");
 
 var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperations/GridPulse.GridOperations.csproj")
     .WithReference(gridOperationsDb)

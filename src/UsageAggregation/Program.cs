@@ -91,6 +91,9 @@ using (var scope = app.Services.CreateScope())
 // middleware above is what turns a missing token into a 401.
 var espis = app.MapGroup(EspiConstants.RoutePrefix).RequireAuthorization();
 
+// JSON usage-series endpoints for charts (Phase 4b): protected by the same auth middleware.
+var usage = app.MapGroup("/api/usage").RequireAuthorization();
+
 espis.MapGet("/UsagePoint", async (UsageAggregationDbContext db, HttpRequest request) =>
 {
     var accountIds = await db.HourlyUsages.Where(u => u.AccountId != "").Select(u => u.AccountId).Distinct().ToListAsync();
@@ -151,6 +154,40 @@ espis.MapGet("/UsagePoint/{accountId}/MeterReading/{meterReadingId}/IntervalBloc
     var baseUrl = $"{request.Scheme}://{request.Host}";
     var xml = EspiFeedBuilder.ToXmlString(EspiFeedBuilder.BuildIntervalBlockFeed(baseUrl, accountId, readings, DateTimeOffset.UtcNow));
     return Results.Text(xml, EspiConstants.AtomContentType);
+});
+
+// JSON usage-series endpoints for charts (Phase 4b): GET /api/usage/{accountId} with optional
+// from/to window, returning kWh series data from HourlyUsages.
+usage.MapGet("/{accountId}", async (string accountId, UsageAggregationDbContext db, HttpRequest request) =>
+{
+    var from = request.Query["from"].FirstOrDefault();
+    var to = request.Query["to"].FirstOrDefault();
+
+    var query = db.HourlyUsages.Where(u => u.AccountId == accountId);
+    if (from is not null)
+    {
+        query = query.Where(u => u.PeriodStart >= DateTimeOffset.Parse(from));
+    }
+    if (to is not null)
+    {
+        query = query.Where(u => u.PeriodStart <= DateTimeOffset.Parse(to));
+    }
+
+    var readings = await query.OrderBy(u => u.PeriodStart).ToListAsync();
+    return Results.Ok(readings.Select(r => new
+    {
+        AccountId = accountId,
+        PeriodStart = r.PeriodStart,
+        PeriodEnd = r.PeriodEnd,
+        TotalKwh = r.TotalKwh
+    }));
+});
+
+usage.MapGet("/{accountId}/summary", async (string accountId, UsageAggregationDbContext db) =>
+{
+    var count = await db.HourlyUsages.CountAsync(u => u.AccountId == accountId);
+    var totalKwh = await db.HourlyUsages.Where(u => u.AccountId == accountId).SumAsync(u => u.TotalKwh);
+    return Results.Ok(new { AccountId = accountId, ReadingCount = count, TotalKwh = totalKwh });
 });
 
 app.Run();
