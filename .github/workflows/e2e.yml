@@ -15,7 +15,7 @@ permissions:
 jobs:
   e2e:
     name: End-to-End Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
       run:
@@ -50,7 +50,10 @@ jobs:
         run: yarn install --immutable
 
       - name: Install Playwright browsers
-        run: yarn workspace gridpulse-e2e exec playwright install --with-deps chromium
+        run: |
+          # .NET is installed by setup-dotnet; Chromium's dependencies come from Ubuntu.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          yarn workspace gridpulse-e2e exec playwright install --with-deps chromium
 
       - name: Install Aspire CLI
         run: |
