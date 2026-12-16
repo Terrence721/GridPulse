@@ -173,4 +173,112 @@ public sealed class AnomalyRelayConsumerTests
             e.Message == "Failed to consume an anomaly relay message" &&
             e.Exception is ConsumeException);
     }
+
+    // A topic with no anomalies in flight is the ordinary idle state: Consume returns either a
+    // ConsumeResult with a null Message or a Message whose Value is null. Neither must fault the
+    // service (which would stop the whole host) - the loop logs one skip warning and keeps polling,
+    // and the next real anomaly is still relayed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_EmptyPollIsSkipped_AndNextAnomalyStillRelayed(bool messageIsNull)
+    {
+        var emptyResult = messageIsNull
+            ? new ConsumeResult<string, UsageAnomalyDetected>()
+            : new ConsumeResult<string, UsageAnomalyDetected>
+            {
+                Message = new Message<string, UsageAnomalyDetected> { Key = "MTR-EMPTY" }
+            };
+
+        var consumer = new Mock<IConsumer<string, UsageAnomalyDetected>>();
+        consumer.Setup(c => c.Subscribe("usage.anomaly.detected"));
+        consumer.SetupSequence(c => c.Consume(It.IsAny<CancellationToken>()))
+            .Returns(emptyResult)
+            .Returns(AnomalyMessage("MTR-200-Elm St", "ACC-2"))
+            .Throws(new OperationCanceledException());
+
+        var proxy = new CapturingClientProxy();
+        var hubClientsMock = new Mock<IHubClients>();
+        hubClientsMock.SetupGet(c => c.All).Returns(proxy);
+
+        var hubContext = new Mock<IHubContext<AnomalyFeedHub>>();
+        hubContext.SetupGet(h => h.Clients).Returns(hubClientsMock.Object);
+
+        var logger = new CapturingLogger<AnomalyRelayConsumer>();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var service = new AnomalyRelayConsumer(consumer.Object, hubContext.Object, provider.GetRequiredService<IDeadLetterProducer>(), logger);
+        await service.StartAsync(cts.Token);
+        await StopAfterAsync(proxy.FirstCall, service);
+
+        // The empty poll was skipped, not relayed: only the real anomaly reached the hub.
+        Assert.Single(proxy.Calls);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping anomaly relay message with no payload");
+
+        // The empty poll neither faulted the service nor its surrounding catch block.
+        Assert.NotNull(service.ExecuteTask);
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
+    // The scale-in boundary: the producer for this topic is gone, so every poll is empty for a
+    // sustained stretch. The consumer must stay healthy through idle - N skip warnings and nothing
+    // relayed - and then terminate cleanly when the host stops it, leaving ExecuteTask un-faulted.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_SustainedEmptyPolls_EndTheLoopWithoutFaulting(bool messageIsNull)
+    {
+        var emptyResult = messageIsNull
+            ? new ConsumeResult<string, UsageAnomalyDetected>()
+            : new ConsumeResult<string, UsageAnomalyDetected>
+            {
+                Message = new Message<string, UsageAnomalyDetected> { Key = "MTR-EMPTY" }
+            };
+
+        var consumer = new Mock<IConsumer<string, UsageAnomalyDetected>>();
+        consumer.Setup(c => c.Subscribe("usage.anomaly.detected"));
+        var pollCount = 0;
+        consumer.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            // Three sustained empty polls model the idle topic; the fourth is the host's shutdown.
+            if (++pollCount <= 3)
+            {
+                return emptyResult;
+            }
+
+            throw new OperationCanceledException();
+        });
+
+        var proxy = new CapturingClientProxy();
+        var hubClientsMock = new Mock<IHubClients>();
+        hubClientsMock.SetupGet(c => c.All).Returns(proxy);
+
+        var hubContext = new Mock<IHubContext<AnomalyFeedHub>>();
+        hubContext.SetupGet(h => h.Clients).Returns(hubClientsMock.Object);
+
+        var logger = new CapturingLogger<AnomalyRelayConsumer>();
+
+        // Unbounded token: the loop must end because of the shutdown OCE, not a timer.
+        using var cts = new CancellationTokenSource();
+        var service = new AnomalyRelayConsumer(consumer.Object, hubContext.Object, provider.GetRequiredService<IDeadLetterProducer>(), logger);
+        await service.StartAsync(cts.Token);
+
+        var completed = await Task.WhenAny(service.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Same(service.ExecuteTask, completed);
+        await service.StopAsync(CancellationToken.None);
+
+        // Idle produced nothing: no anomaly was relayed to the hub.
+        Assert.Empty(proxy.Calls);
+
+        // Exactly the three idle polls each logged one skip warning - no fault, no other log.
+        Assert.Equal(3, logger.Entries.Count(e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping anomaly relay message with no payload"));
+        Assert.Equal(3, logger.Entries.Count);
+
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
 }
