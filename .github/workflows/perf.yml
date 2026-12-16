@@ -1,0 +1,295 @@
+# Performance / scale-in stress test — manual dispatch only.
+#
+# Boots the full Aspire AppHost graph on a runner with the meter-simulator cranked to
+# ~10x the demo volume, lets every consumer group catch up, then samples Kafka
+# consumer-group lag across the five grid pipelines and fails only if total lag keeps
+# climbing past the window. That is the scale-in boundary: the infrastructure containers
+# (postgres/kafka/schema-registry) are capped with WithContainerRuntimeArgs
+# (--cpus/--memory) in src/AppHost/AppHost.cs, so this run validates that the caps hold
+# and the .NET consumers keep up under elevated producer volume rather than backlogging
+# unboundedly.
+#
+# It is workflow_dispatch-only by design: a 10x-volume Aspire graph on a 16 GB
+# runner is the same memory wall that makes the local AppHost run OOM (CI is the green
+# signal), and the run is minutes-long, so it should never gate a push/PR.
+name: Perf (scale-in stress)
+
+on:
+  workflow_dispatch:
+    inputs:
+      buildings-per-side:
+        description: "MeterSimulator BuildingsPerSide; demo default is 5, so 50 is ~10x"
+        type: number
+        default: 50
+      lag-window-seconds:
+        description: "Observation window between the two lag samples; a growing total fails"
+        type: number
+        default: 90
+
+permissions:
+  contents: read
+
+jobs:
+  perf:
+    name: Aspire graph @ N x volume
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup Node.js
+        # The full graph includes the notification-service and grid-ops-console Node apps
+        # (WithYarn), so the workspaces must be installed before DCP can start them.
+        # No `cache: yarn` (setup-node's yarn cache is Yarn-1 only and hard-fails the
+        # project's Yarn 4.18.0 pin) - corepack owns Yarn versioning here, as in e2e.yml.
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Activate Yarn 4.18.0
+        run: corepack prepare yarn@4.18.0 --activate
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Aspire CLI
+        run: |
+          curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
+          export PATH="$HOME/.dotnet/tools:$PATH"
+
+      - name: Trust .NET development certificates
+        # Aspire 17's DCP serves service endpoints over the shared .NET dev certificate.
+        # On Linux, dev-certs --trust writes hashed symlinks into
+        # ~/.aspnet/dev-certs/trust, and OpenSSL only honors directories listed in
+        # SSL_CERT_DIR - without that export the command exits 4. The export MUST come
+        # first (each step is a fresh shell); the AppHost step re-carries it as an env.
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust"
+          dotnet dev-certs https --trust
+
+      - name: Write the volume-up AppHost params file
+        # The meter-simulator's meter-simulator-buildings-per-side param also feeds
+        # account-customer seeding, so raising it scales the whole pipeline (seeded
+        # accounts, resolved account ids, produced readings) rather than just the broker.
+        # Aspire reads --parameters-file over the AddParameter defaults; every other
+        # param keeps its committed (dev-only placeholder) fallback, which is fine for a
+        # manual perf run on a runner with no user-secrets.
+        run: |
+          cat > perf-params.json <<EOF
+          {
+            "parameters": {
+              "meter-simulator-buildings-per-side": "${{ inputs.buildings-per-side }}"
+            }
+          }
+          EOF
+          cat perf-params.json
+
+      - name: Start AppHost in background
+        # SSL_CERT_DIR carries the trusted dev cert into the spawned service tree (DCP +
+        # every .NET service): it survives the step boundary that the Trust step's export
+        # did not.
+        env:
+          SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
+        run: |
+          dotnet build src/AppHost -c Debug
+          dotnet run --project src/AppHost -c Debug --parameters-file perf-params.json \
+            > "$RUNNER_TEMP/apphost.log" 2>&1 &
+          APPHOST_PID=$!
+          echo "AppHost PID: $APPHOST_PID"
+          echo "APPHOST_PID=$APPHOST_PID" >> "$GITHUB_ENV"
+
+      - name: Wait for console to be ready
+        # The console (Vite, localhost:5107) only answers once the whole graph - Identity,
+        # account-customer, gateway, the Kafka/SR chain - is up, so it is the graph's
+        # readiness gate. At 10x the account-customer seed is larger, so allow up to 6 min.
+        timeout-minutes: 6
+        run: |
+          MAX_WAIT=360
+          ELAPSED=0
+          while [ $ELAPSED -lt $MAX_WAIT ]; do
+            if curl -s -o /dev/null -f http://localhost:5107/; then
+              echo "Console is healthy at http://localhost:5107"
+              exit 0
+            fi
+            sleep 5
+            ELAPSED=$((ELAPSED + 5))
+            echo "Waiting for console... $ELAPSED/$MAX_WAIT seconds"
+          done
+          echo "WARNING: Console not reachable within timeout"
+          exit 1
+
+      - name: Find Kafka UI host-mapped port
+        # DCP publishes random host ports per session, so the Kafka UI UI port is
+        # discovered, never hardcoded. Kafka UI listens on 8080 inside the container, so
+        # the published mapping is `:HOSTPORT->8080/tcp`.
+        run: |
+          KU_LINE=$(docker ps --format '{{.Names}}|{{.Image}}|{{.Ports}}' | grep -iE 'kafka-ui|kafkatools' | head -n1)
+          echo "kafka-ui container line: $KU_LINE"
+          KU_PORT=$(echo "$KU_LINE" | grep -oE ':[0-9]+->8080' | head -n1 | grep -oE '[0-9]+' | head -n1)
+          if [ -z "$KU_PORT" ]; then
+            echo "Could not find the Kafka UI host port; is the kafka-ui container up?"
+            docker ps --format '{{.Names}} {{.Image}} {{.Ports}}'
+            exit 1
+          fi
+          echo "Kafka UI host port: $KU_PORT"
+          echo "KU_PORT=$KU_PORT" >> "$GITHUB_ENV"
+
+      - name: Wait for all five consumer groups to commit offsets
+        # Under the raised volume each pipeline consumes, so by the time the sim's
+        # readings have flowed through, the Kafka UI offset endpoint reports committed
+        # offsets for every group. Wait (bounded) for all five before sampling, so a
+        # missing group is a signal, not a 404 in the arithmetic.
+        timeout-minutes: 10
+        run: |
+          BASE="http://localhost:${KU_PORT}/api/clusters/kafka"
+          GROUPS=(usage-aggregation billing billing-payments grid-operations-gateway grid-operations)
+          MAX_WAIT=540
+          ELAPSED=0
+          while [ $ELAPSED -lt $MAX_WAIT ]; do
+            MISSING=0
+            for g in "${GROUPS[@]}"; do
+              # A group "has committed offsets" when its /offsets array is non-empty.
+              N=$(curl -fsS "$BASE/consumergroups/$g/offsets" 2>/dev/null | jq 'length' 2>/dev/null)
+              if [ -z "$N" ] || [ "$N" -eq 0 ]; then
+                echo "  waiting on $g (offsets=${N:-404})"
+                MISSING=1
+              fi
+            done
+            if [ $MISSING -eq 0 ]; then
+              echo "All five consumer groups have committed offsets after ${ELAPSED}s"
+              exit 0
+            fi
+            sleep 15
+            ELAPSED=$((ELAPSED + 15))
+          done
+          echo "ERROR: not all consumer groups had committed offsets within ${MAX_WAIT}s"
+          exit 1
+
+      - name: Sample consumer-group lag and fail if it keeps climbing
+        # Two total-lag samples across the window: a catching-up or steady pipeline sees
+        # L2 <= L1 (or L2 within noise of L1); an overloaded one sees total lag growing
+        # past the window and we fail. The relative+absolute floor avoids flaking on a
+        # near-zero baseline (a 100->150 wiggle is noise, not runaway).
+        env:
+          WINDOW: ${{ inputs.lag-window-seconds }}
+        run: |
+          BASE="http://localhost:${KU_PORT}/api/clusters/kafka"
+          GROUPS=(usage-aggregation billing billing-payments grid-operations-gateway grid-operations)
+
+          sample_lag() {
+            local total=0
+            for g in "${GROUPS[@]}"; do
+              local glag
+              glag=$(curl -fsS "$BASE/consumergroups/$g/offsets" 2>/dev/null | jq '[.[].lag // 0] | add // 0' 2>/dev/null)
+              glag=${glag:-0}
+              total=$(( total + glag ))
+            done
+            echo "$total"
+          }
+
+          REPORT="$RUNNER_TEMP/lag-report.txt"
+          L1=$(sample_lag)
+          {
+            echo "GridPulse perf lag report"
+            echo "window=${WINDOW}s"
+            echo "baseline total lag: $L1"
+          } > "$REPORT"
+
+          echo "Baseline total lag: $L1 - sleeping ${WINDOW}s"
+          sleep "$WINDOW"
+          L2=$(sample_lag)
+
+          echo "Per-group lag (after window):"
+          for g in "${GROUPS[@]}"; do
+            glag=$(curl -fsS "$BASE/consumergroups/$g/offsets" 2>/dev/null | jq '[.[].lag // 0] | add // 0' 2>/dev/null)
+            echo "  $g: ${glag:-0}"
+            echo "  $g: ${glag:-0}" >> "$REPORT"
+          done
+          echo "follow-up total lag: $L2" >> "$REPORT"
+
+          DELTA=$(( L2 - L1 ))
+          REL_THRESHOLD=$(( L1 * 25 / 100 ))
+          MIN_DELTA=100
+          echo "delta=${DELTA} (fail if > max(${REL_THRESHOLD}, ${MIN_DELTA}))"
+
+          if [ "$DELTA" -gt "$REL_THRESHOLD" ] && [ "$DELTA" -gt "$MIN_DELTA" ]; then
+            echo "FAIL: total consumer lag grew $L1 -> $L2 over ${WINDOW}s; consumers are not keeping up under ${inputs.buildings-per-side} buildings/side."
+            exit 1
+          fi
+          echo "PASS: total consumer lag $L1 -> $L2 over ${WINDOW}s (steady or catching up)."
+
+      - name: Confirm the container runtime caps are in force
+        # The whole point of the run is that the WithContainerRuntimeArgs caps
+        # (postgres/kafka --memory=1g, schema-registry --memory=512m) hold. A --memory
+        # arg reaches Docker as HostConfig.Memory, so asserting a finite limit there
+        # proves the runtime arg reached the container (docker stats' "USED / LIMIT" vs
+        # "USED / HOST" rendering is ambiguous; inspect is not).
+        run: |
+          docker stats --no-stream --format '{{.Name}} | mem {{.MemUsage}} | cpu {{.CPUPerc}}' | tee "$RUNNER_TEMP/docker-stats.txt"
+          KAFKA_CTR=$(docker ps --format '{{.Names}}' | grep -iE '^kafka' | grep -viE 'kafka-ui' | head -n1)
+          echo "kafka container: ${KAFKA_CTR:-<none>}"
+          if [ -z "$KAFKA_CTR" ]; then
+            echo "FAIL: kafka container not found - cannot confirm the memory cap."
+            exit 1
+          fi
+          MEM_BYTES=$(docker inspect --format '{{.HostConfig.Memory}}' "$KAFKA_CTR")
+          echo "kafka HostConfig.Memory = $MEM_BYTES bytes"
+          if [ -z "$MEM_BYTES" ] || [ "$MEM_BYTES" -le 0 ]; then
+            echo "FAIL: no finite memory limit on the kafka container - the WithContainerRuntimeArgs cap did not apply."
+            exit 1
+          fi
+          MB=$(( MEM_BYTES / 1024 / 1024 ))
+          echo "kafka memory cap in force: ${MB} MiB - cap validated."
+
+      - name: Stop AppHost
+        # dotnet run spawns the DCP orchestrator plus the whole service tree (and the
+        # kafka/postgres/kafka-ui/schema-registry containers), so killing the top-level
+        # PID alone leaks the containers. Best-effort sweep: signal the AppHost process
+        # group and any DCP child, then remove this run's containers so they can't hold
+        # the runner's memory for a subsequent step.
+        if: always()
+        run: |
+          if [ -n "${APPHOST_PID:-}" ]; then
+            echo "Stopping AppHost PID $APPHOST_PID"
+            kill -- -"$APPHOST_PID" 2>/dev/null || kill "$APPHOST_PID" 2>/dev/null || true
+          fi
+          pkill -f 'Aspire.Hosting' 2>/dev/null || true
+          pkill -f 'dcp' 2>/dev/null || true
+          sleep 5
+          # Remove the containers DCP started (named <resource>-<id>-...). The perf run
+          # is the only one on this ephemeral runner, so a broad delete is safe.
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          docker system prune -f 2>/dev/null || true
+
+      - name: Upload AppHost log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: apphost-log
+          path: ${{ runner.temp }}/apphost.log
+          retention-days: 14
+
+      - name: Upload lag report and docker stats
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-lag-report
+          path: |
+            ${{ runner.temp }}/lag-report.txt
+            ${{ runner.temp }}/docker-stats.txt
+          retention-days: 14
