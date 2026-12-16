@@ -1,0 +1,59 @@
+# Dependabot for GridPulse.
+#
+# NuGet: the repo builds from GridPulse.slnx. Dependabot's NuGet ecosystem has
+# .slnx support since dependabot-core PR #11671 (github.com/dependabot/dependabot-core
+# issue #16053), so directory "/" picks up all 22 csproj files. Without this
+# explicit config, GitHub's automatic-dependency-submission path still only
+# recognizes classic .sln, so the file is what actually makes NuGet runs fire.
+#
+# npm: Yarn 4 workspaces (notification-service, grid-ops-console, e2e) with a
+# root yarn.lock — Dependabot's npm ecosystem handles Yarn workspaces through
+# the lockfile.
+#
+# github-actions + docker: keep the workflow action pins and the service
+# Dockerfile base images moving without manual PRs.
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # One PR per group, not one per package: 22 projects means a raw stream
+    # of updates would be dozens of PRs a week.
+    groups:
+      production-dependencies:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+    labels: ["deps"]
+    commit-message:
+      prefix: "chore(deps):"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      all-dependencies:
+        update-types: ["minor", "patch"]
+    labels: ["deps"]
+    commit-message:
+      prefix: "chore(deps):"
+
+  - package-ecosystem: "github-actions"
+    directory: "/.github/workflows"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+    labels: ["deps", "ci"]
+    commit-message:
+      prefix: "chore(deps):"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["deps"]
+    commit-message:
+      prefix: "chore(deps):"
