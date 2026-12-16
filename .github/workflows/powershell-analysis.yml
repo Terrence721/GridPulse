@@ -1,0 +1,74 @@
+name: PowerShell Analysis
+
+# Lints scripts/*.ps1 with PSScriptAnalyzer.
+#
+# CodeQL's GHA matrix has no PowerShell extractor - its shipped languages are
+# csharp, cpp, go, java, javascript-typescript, ruby, python, rust, swift and
+# actions - so adding PowerShell to codeql.yml would make codeql-action/init
+# hard-fail. PSScriptAnalyzer is the correct tool for the new DR scripts
+# (kafka-topic-retention.ps1, identity-key-rotation.ps1, dr-verify.ps1).
+#
+# The DR scripts are interactive operator tools, so the noisy stylistic rules
+# (Write-Host, singular nouns) are excluded; real correctness findings still
+# surface, and the job fails on any Error-severity finding.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: PSScriptAnalyzer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install PSScriptAnalyzer
+        # Pin to a known version so results are reproducible across runner
+        # image updates. Preinstalled on ubuntu-latest; this only tops it up
+        # to the pinned version when needed. A failure to reach the gallery
+        # should not block linting on the preinstalled version.
+        run: |
+          pwsh -NoProfile -Command "
+            \$have = Get-Module -ListAvailable -Name PSScriptAnalyzer -ErrorAction SilentlyContinue | Where-Object { \$_.Version -eq [version]'1.21.0' }
+            if (-not \$have) {
+              try {
+                Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.21.0 -Force -Scope CurrentUser -SkipPublisherCheck
+              } catch {
+                Write-Host \"Could not pin PSScriptAnalyzer 1.21.0; using the preinstalled version: \$(Get-Module -ListAvailable -Name PSScriptAnalyzer | Select-Object -First 1).Version\"
+              }
+            }
+          "
+
+      - name: Run PSScriptAnalyzer
+        # Scoped to scripts/. -Settings.ExcludeRule drops the stylistic rules
+        # that would flag intentional Write-Host console output in operator
+        # scripts. Findings are emitted as GitHub annotations; the job fails
+        # only on Error-severity findings.
+        run: |
+          pwsh -NoProfile -Command "
+            \$findings = Invoke-PSScriptAnalyzer -Recurse -Path scripts -Settings @{
+              ExcludeRule = @('PSAvoidUsingWriteHost','PSUseSingularNouns','PSAvoidUsingCmdletAliases')
+            }
+            \$root = (Get-Location).Path.TrimEnd('/','\\')
+            foreach (\$f in \$findings) {
+              \$rel = \$f.ScriptPath.Substring(\$root.Length + 1)
+              switch (\$f.Level) {
+                'Error'   { Write-Host \"::error file=\$rel,line=\$(\$f.Line),col=\$(\$f.Column)::\$(\$f.RuleName): \$(\$f.Message)\" }
+                'Warning' { Write-Host \"::warning file=\$rel,line=\$(\$f.Line),col=\$(\$f.Column)::\$(\$f.RuleName): \$(\$f.Message)\" }
+                default   { Write-Host \"::notice file=\$rel,line=\$(\$f.Line),col=\$(\$f.Column)::\$(\$f.RuleName): \$(\$f.Message)\" }
+              }
+            }
+            \$errors   = @(\$findings | Where-Object { \$_.Level -eq 'Error'   }).Count
+            \$warnings = @(\$findings | Where-Object { \$_.Level -eq 'Warning' }).Count
+            Write-Host \"PSScriptAnalyzer: \$errors error(s), \$warnings warning(s)\"
+            exit \$errors
+          "
