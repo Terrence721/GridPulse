@@ -1,0 +1,34 @@
+# GridPulse gitleaks config.
+#
+# Gitleaks' default rules stay fully in scope (useDefault = true); only the
+# deliberately-committed placeholder and fixture files below are allowlisted.
+#
+# The placeholder literals below are NOT real credentials: they are
+# single-sourced in src/Shared/SecretPlaceholders.cs and the app code
+# (src/Identity/Program.cs, src/Billing/Program.cs) actively rejects them
+# outside Development. The .env.example templates must stay in the repo so a
+# fresh clone can start the stack. The e2e fixtures log into locally-seeded
+# demo accounts; the notification-service test uses a hard-coded test secret.
+title = "GridPulse gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Deliberate placeholder/fixture files, not real credentials"
+paths = [
+  # Committed .env templates (root + per-service).
+  '''\.env\.example$''',
+  # The single source of truth for the placeholder literals — the exact values
+  # the app code refuses outside Development.
+  '''src/Shared/SecretPlaceholders\.cs$''',
+  # Architecture doc quotes the same placeholder values for the operator
+  # walkthrough, not real keys.
+  '''docs/architecture\.md$''',
+  # e2e demo logins against locally-seeded test users.
+  '''e2e/src/login\.ts$''',
+  # Notification-service test's hard-coded signing secret.
+  '''src/notification-service/src/config\.test\.ts$''',
+  # This file references gitleaks rule keywords; keep it out of its own scan.
+  '''\.gitleaks\.toml$''',
+]
