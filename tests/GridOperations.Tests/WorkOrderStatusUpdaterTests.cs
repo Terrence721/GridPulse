@@ -160,115 +160,146 @@ public sealed class WorkOrderStatusUpdaterTests
         Assert.True(workOrder.UpdatedAt > staleStamp);
     }
 
+    private static WorkOrder CreateAssignedWorkOrder(
+        DateTimeOffset? crewStartedAt = null,
+        DateTimeOffset? crewStoppedAt = null) => new()
+    {
+        Id = Guid.NewGuid(),
+        HazardType = WorkOrderHazardTypes.DownedWire,
+        Description = "Wire down across driveway.",
+        Status = "Dispatched",
+        AssignedCrew = WorkOrderCrews.Crew3,
+        CrewStartedAt = crewStartedAt,
+        CrewStoppedAt = crewStoppedAt,
+    };
+
     [Fact]
     public async Task SetSession_Start_StampsCrewStartedAt()
     {
         await using var dbContext = CreateDbContext();
-        var workOrder = new WorkOrder
-        {
-            Id = Guid.NewGuid(),
-            HazardType = WorkOrderHazardTypes.DownedWire,
-            Description = "Wire down across driveway.",
-            Status = "Dispatched",
-            AssignedCrew = WorkOrderCrews.Crew3,
-            CrewStartedAt = null,
-            CrewStoppedAt = null,
-        };
+        var workOrder = CreateAssignedWorkOrder();
         dbContext.WorkOrders.Add(workOrder);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        // Call the ef-function directly by updating the entity's shadow state via the db context
-        var entry = dbContext.Entry(workOrder);
-        entry.Property("CrewStartedAt").CurrentValue = DateTimeOffset.UtcNow;
-        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var before = DateTimeOffset.UtcNow;
+        var updater = new WorkOrderStatusUpdater(dbContext, new WorkOrderStatusTransitioner());
+        var result = await updater.SetSessionAsync(workOrder, "start", TestContext.Current.CancellationToken);
+
+        Assert.True(result);
+        dbContext.ChangeTracker.Clear();
 
         var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
         Assert.NotNull(reloaded!.CrewStartedAt);
         Assert.Null(reloaded.CrewStoppedAt);
+        Assert.True(reloaded.CrewStartedAt >= before);
     }
 
     [Fact]
     public async Task SetSession_Stop_StampsCrewStoppedAt()
     {
         await using var dbContext = CreateDbContext();
-        var workOrder = new WorkOrder
-        {
-            Id = Guid.NewGuid(),
-            HazardType = WorkOrderHazardTypes.DownedWire,
-            Description = "Wire down across driveway.",
-            Status = "Dispatched",
-            AssignedCrew = WorkOrderCrews.Crew3,
-            CrewStartedAt = DateTimeOffset.UtcNow,
-            CrewStoppedAt = null,
-        };
+        var startedAt = DateTimeOffset.UtcNow.AddMinutes(-45);
+        var workOrder = CreateAssignedWorkOrder(crewStartedAt: startedAt);
         dbContext.WorkOrders.Add(workOrder);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        var entry = dbContext.Entry(workOrder);
-        entry.Property("CrewStoppedAt").CurrentValue = DateTimeOffset.UtcNow;
-        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var updater = new WorkOrderStatusUpdater(dbContext, new WorkOrderStatusTransitioner());
+        var result = await updater.SetSessionAsync(workOrder, "stop", TestContext.Current.CancellationToken);
+
+        Assert.True(result);
+        dbContext.ChangeTracker.Clear();
 
         var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
         Assert.NotNull(reloaded);
+        Assert.Equal(startedAt, reloaded.CrewStartedAt);
         Assert.NotNull(reloaded.CrewStoppedAt);
-        Assert.True(reloaded.CrewStoppedAt.Value > reloaded.CrewStartedAt!.Value);
+        Assert.True(reloaded.CrewStoppedAt > reloaded.CrewStartedAt);
     }
 
     [Fact]
-    public async Task CrewStoppedAt_WithoutStart_Persists()
+    public async Task SetSession_Stop_WithoutStart_StillStampsCrewStoppedAt()
     {
+        // A crew that turns up mid-job has no recorded start, but closing the session must
+        // still persist - the stop time is the only record of the visit.
         await using var dbContext = CreateDbContext();
-        var workOrder = new WorkOrder
-        {
-            Id = Guid.NewGuid(),
-            HazardType = WorkOrderHazardTypes.DownedWire,
-            Description = "Wire down across driveway.",
-            Status = "Dispatched",
-            AssignedCrew = WorkOrderCrews.Crew3,
-            CrewStartedAt = null,
-            CrewStoppedAt = null,
-        };
+        var workOrder = CreateAssignedWorkOrder();
         dbContext.WorkOrders.Add(workOrder);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var stoppedAt = DateTimeOffset.UtcNow;
-        var entry = dbContext.Entry(workOrder);
-        entry.Property("CrewStoppedAt").CurrentValue = stoppedAt;
+        var updater = new WorkOrderStatusUpdater(dbContext, new WorkOrderStatusTransitioner());
+        var result = await updater.SetSessionAsync(workOrder, "stop", TestContext.Current.CancellationToken);
 
-        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        Assert.True(result);
         dbContext.ChangeTracker.Clear();
 
         var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
         Assert.NotNull(reloaded);
         Assert.Null(reloaded.CrewStartedAt);
-        Assert.Equal(stoppedAt, reloaded.CrewStoppedAt);
+        Assert.NotNull(reloaded.CrewStoppedAt);
+        Assert.True(reloaded.CrewStoppedAt >= stoppedAt);
     }
 
     [Fact]
-    public async Task SetSession_Start_AlreadyStarted_ShouldNotOverwrite()
+    public async Task SetSession_Start_AlreadyStarted_DoesNotOverwriteOriginalStart()
     {
         await using var dbContext = CreateDbContext();
-        var workOrder = new WorkOrder
-        {
-            Id = Guid.NewGuid(),
-            HazardType = WorkOrderHazardTypes.DownedWire,
-            Description = "Wire down across driveway.",
-            Status = "Dispatched",
-            AssignedCrew = WorkOrderCrews.Crew3,
-            CrewStartedAt = DateTimeOffset.UtcNow.AddHours(-2),
-            CrewStoppedAt = null,
-        };
+        var originalStart = DateTimeOffset.UtcNow.AddHours(-2);
+        var workOrder = CreateAssignedWorkOrder(crewStartedAt: originalStart);
         dbContext.WorkOrders.Add(workOrder);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        // Re-starting when already started should not overwrite the existing start time
-        var entry = dbContext.Entry(workOrder);
-        entry.Property("CrewStartedAt").CurrentValue = DateTimeOffset.UtcNow;
+        var updater = new WorkOrderStatusUpdater(dbContext, new WorkOrderStatusTransitioner());
+        var result = await updater.SetSessionAsync(workOrder, "start", TestContext.Current.CancellationToken);
+
+        Assert.True(result);
+        dbContext.ChangeTracker.Clear();
+
+        // Assert against the reloaded row, not the in-memory object that was just touched.
+        var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
+        Assert.Equal(originalStart, reloaded!.CrewStartedAt);
+    }
+
+    [Fact]
+    public async Task SetSession_UnknownAction_ReturnsFalseAndChangesNothing()
+    {
+        await using var dbContext = CreateDbContext();
+        var workOrder = CreateAssignedWorkOrder();
+        workOrder.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        dbContext.WorkOrders.Add(workOrder);
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
+        var staleStamp = workOrder.UpdatedAt;
+        var updater = new WorkOrderStatusUpdater(dbContext, new WorkOrderStatusTransitioner());
+        var result = await updater.SetSessionAsync(workOrder, "pause", TestContext.Current.CancellationToken);
+
+        Assert.False(result);
+        dbContext.ChangeTracker.Clear();
+
         var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
-        Assert.NotNull(reloaded);
-        Assert.NotNull(workOrder.CrewStartedAt);
-        Assert.Equal(workOrder.CrewStartedAt.Value, reloaded.CrewStartedAt);
+        Assert.Null(reloaded!.CrewStartedAt);
+        Assert.Null(reloaded.CrewStoppedAt);
+        Assert.Equal(staleStamp, reloaded.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task SetSession_Start_AcceptsMixedCaseAction()
+    {
+        // The console sends "start"/"stop" in lower case, but the gateway's own IsValidAction
+        // is case-insensitive; the service it forwards to has to agree, or a "Start" body would
+        // 400 at GridOperations after passing the gateway.
+        await using var dbContext = CreateDbContext();
+        var workOrder = CreateAssignedWorkOrder();
+        dbContext.WorkOrders.Add(workOrder);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var updater = new WorkOrderStatusUpdater(dbContext, new WorkOrderStatusTransitioner());
+        var result = await updater.SetSessionAsync(workOrder, "Start", TestContext.Current.CancellationToken);
+
+        Assert.True(result);
+        dbContext.ChangeTracker.Clear();
+
+        var reloaded = await dbContext.WorkOrders.FindAsync([workOrder.Id], TestContext.Current.CancellationToken);
+        Assert.NotNull(reloaded!.CrewStartedAt);
     }
 }

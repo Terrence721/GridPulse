@@ -110,6 +110,13 @@ workOrders.MapPatch("/{id:guid}/status", async (Guid id, UpdateWorkOrderStatusRe
 
 workOrders.MapPost("/{id:guid}/session", async (Guid id, SetWorkOrderSessionRequest r, GridOperationsClient c, HttpContext ctx, CancellationToken ct) =>
 {
+    if (!r.IsValidAction())
+    {
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await ctx.Response.WriteAsync($"Unknown session action '{r.Action}'. Valid values: start, stop.", ct);
+        return;
+    }
+
     var resp = await c.SetSessionAsync(id, r.Action, ct);
     ctx.Response.StatusCode = (int)resp.StatusCode;
     ctx.Response.ContentType = resp.Content.Headers.ContentType?.ToString() ?? "application/json";
