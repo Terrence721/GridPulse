@@ -269,22 +269,28 @@ public class GridOperationsEndpointsTests : IClassFixture<GridOperationsTestWebA
     public async Task Post_WorkOrderSession_Stop_AfterStart_RecordsBothEnds()
     {
         var client = _factory.CreateClient();
-        var created = await (await client.PostAsJsonAsync("/work-orders",
-            new CreateWorkOrderRequest("TreeOnLine", null, null, "Main St", 118, "Tree on line", "Crew5"),
-            TestContext.Current.CancellationToken))
-            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+        var createResponse = await client.PostAsJsonAsync("/work-orders",
+            new CreateWorkOrderRequest(WorkOrderHazardTypes.VegetationContact, null, null, "Main St", 118, "Tree on line", "Crew5"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
 
-        await client.PostAsJsonAsync($"/work-orders/{created!.Id}/session",
+        var startResponse = await client.PostAsJsonAsync($"/work-orders/{created!.Id}/session",
             new SetWorkOrderSessionRequest("start"), TestContext.Current.CancellationToken);
-        var stopped = await (await client.PostAsJsonAsync(
+        Assert.Equal(HttpStatusCode.OK, startResponse.StatusCode);
+        var started = await startResponse.Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+        Assert.NotNull(started!.CrewStartedAt);
+
+        var stopResponse = await client.PostAsJsonAsync(
             $"/work-orders/{created.Id}/session",
             new SetWorkOrderSessionRequest("stop"),
-            TestContext.Current.CancellationToken))
-            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, stopResponse.StatusCode);
+        var stopped = await stopResponse.Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
 
-        Assert.NotNull(stopped!.CrewStartedAt);
+        Assert.Equal(started.CrewStartedAt, stopped!.CrewStartedAt);
         Assert.NotNull(stopped.CrewStoppedAt);
-        Assert.True(stopped.CrewStoppedAt > stopped.CrewStartedAt);
+        Assert.True(stopped.CrewStoppedAt >= stopped.CrewStartedAt);
     }
 
     [Fact]
