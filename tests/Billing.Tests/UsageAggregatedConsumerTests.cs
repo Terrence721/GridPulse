@@ -334,4 +334,60 @@ public sealed class UsageAggregatedConsumerTests
         Assert.Empty(publisher.Published);
         Assert.Empty(logger.Entries);
     }
+
+    // The scale-in boundary: the usage-aggregation producer is gone, so every poll is empty for a
+    // sustained stretch. The consumer must stay healthy through idle - N skip warnings and nothing
+    // billed - and then terminate cleanly when the host stops it, leaving ExecuteTask un-faulted.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_SustainedEmptyPolls_BillsNothingAndStopsCleanly(bool messageIsNull)
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingInvoiceGeneratedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+
+        var emptyResult = messageIsNull
+            ? new ConsumeResult<string, UsageAggregated>()
+            : new ConsumeResult<string, UsageAggregated>
+            {
+                Message = new Message<string, UsageAggregated> { Key = "ACC-EMPTY" }
+            };
+
+        var consumer = new Mock<IConsumer<string, UsageAggregated>>();
+        consumer.Setup(c => c.Subscribe("usage.aggregated"));
+        var pollCount = 0;
+        consumer.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            // Three sustained empty polls model the idle topic; the fourth is the host's shutdown.
+            if (++pollCount <= 3)
+            {
+                return emptyResult;
+            }
+
+            throw new OperationCanceledException();
+        });
+
+        var logger = new CapturingLogger<UsageAggregatedConsumer>();
+        var service = new UsageAggregatedConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
+
+        // Unbounded token: the loop must end because of the shutdown OCE, not a timer.
+        using var cts = new CancellationTokenSource();
+        await service.StartAsync(cts.Token);
+
+        var completed = await Task.WhenAny(service.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Same(service.ExecuteTask, completed);
+        await service.StopAsync(CancellationToken.None);
+
+        // Idle billed nothing: no invoice ever left this consumer.
+        Assert.Empty(publisher.Published);
+
+        // Exactly the three idle polls each logged one skip warning - no fault, no other log.
+        Assert.Equal(3, logger.Entries.Count(e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping usage aggregated message with no payload"));
+        Assert.Equal(3, logger.Entries.Count);
+
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
 }

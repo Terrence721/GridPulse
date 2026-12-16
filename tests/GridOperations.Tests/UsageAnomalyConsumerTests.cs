@@ -497,6 +497,66 @@ public sealed class UsageAnomalyConsumerTests
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
 
+    // The scale-in boundary: the anomaly producer is gone, so every poll stays empty for a sustained
+    // stretch. The consumer must stay healthy through idle - one skip warning per poll and no work
+    // order created - and then terminate cleanly when the host stops it, leaving ExecuteTask un-faulted.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_SustainedEmptyPolls_CreatesNoWorkOrderAndStopsCleanly(bool messageIsNull)
+    {
+        var databaseName = Guid.NewGuid().ToString();
+
+        var emptyPoll = new ConsumeResult<string, UsageAnomalyDetected>
+        {
+            Message = messageIsNull
+                ? null
+                : new Message<string, UsageAnomalyDetected> { Value = null! }
+        };
+
+        var consumer = new Mock<IConsumer<string, UsageAnomalyDetected>>();
+        var pollCount = 0;
+        consumer.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            // Three sustained empty polls model the idle topic; the fourth is the host's shutdown.
+            if (++pollCount <= 3)
+            {
+                return emptyPoll;
+            }
+
+            throw new OperationCanceledException();
+        });
+
+        var logger = new CapturingLogger<UsageAnomalyConsumer>();
+        using var provider = BuildProvider(databaseName);
+        using var service = new UsageAnomalyConsumer(
+            consumer.Object,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            MeterClient(StreetName, 97),
+            provider.GetRequiredService<IDeadLetterProducer>(),
+            logger);
+
+        // Unbounded token: the loop must end because of the shutdown OCE, not a timer.
+        using var cts = new CancellationTokenSource();
+        await service.StartAsync(cts.Token);
+
+        var completed = await Task.WhenAny(service.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Same(service.ExecuteTask, completed);
+        await service.StopAsync(CancellationToken.None);
+
+        // Idle correlated nothing: no work order was ever created.
+        using var context = ReadContext(databaseName);
+        Assert.Empty(await context.WorkOrders.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken));
+
+        // Exactly the three idle polls each logged one skip warning - no fault, no other log.
+        Assert.Equal(3, logger.Entries.Count(e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping usage anomaly message with no payload"));
+        Assert.Equal(3, logger.Entries.Count);
+
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
     // Polling until the consumer has visibly done the thing under test, then stopping it. The predicate is
     // re-read on a short interval; the outer timeout is what turns a consumer that never got there into a
     // test failure with a useful message instead of a hang.

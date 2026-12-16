@@ -670,6 +670,69 @@ public sealed class InvoicePaymentConsumerTests
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
 
+    // The scale-in boundary: the invoice producer is gone, so every poll is empty for a sustained
+    // stretch. The consumer must stay healthy through idle - one skip warning per empty poll and no
+    // checkout session created - and then terminate cleanly when the host stops it, leaving ExecuteTask
+    // un-faulted. No invoice is seeded: an idle topic has nothing to initiate.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_SustainedEmptyPolls_EndTheLoopWithoutFaulting(bool messageIsNull)
+    {
+        await using var db = CreateDbContext();
+
+        var emptyResult = messageIsNull
+            ? new ConsumeResult<string, BillingInvoiceGenerated>()
+            : new ConsumeResult<string, BillingInvoiceGenerated>
+            {
+                Message = new Message<string, BillingInvoiceGenerated>()
+            };
+
+        var logger = new CapturingLogger();
+        var consumerMock = BuildConsumerMock();
+        consumerMock.Setup(c => c.Subscribe("billing.invoice.generated"));
+        var pollCount = 0;
+        consumerMock.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            // Three sustained empty polls model the idle topic; the fourth is the host's shutdown.
+            if (++pollCount <= 3)
+            {
+                return emptyResult;
+            }
+
+            throw new OperationCanceledException();
+        });
+
+        using var service = new InvoicePaymentConsumer(
+            consumerMock.Object, CreateScopeFactory(db), Mock.Of<IDeadLetterProducer>(), logger);
+        await service.StartAsync(TestContext.Current.CancellationToken);
+
+        // The shutdown OCE from the fourth poll is what ends the loop - ExecuteTask reaches its end on
+        // its own, not by the host forcing StopAsync out of it.
+        var completed = await Task.WhenAny(
+            service.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Same(service.ExecuteTask, completed);
+
+        await service.StopAsync(CancellationToken.None);
+
+        // Four polls: three idle + the one that returned the shutdown. Nothing was ever initiated.
+        consumerMock.Verify(c => c.Consume(It.IsAny<CancellationToken>()), Times.Exactly(4));
+
+        // Idle initiated nothing: no checkout session was written to the database.
+        Assert.Empty(await db.Invoices.ToListAsync(TestContext.Current.CancellationToken));
+
+        // Idle logged a skip warning per empty poll - the null-Value/unparseable-branch line the
+        // consumer logs when a poll carries no InvoiceId to initiate. (The exact null rendering of the
+        // placeholder follows the structured-log formatter, so match the stable prefix, not the tail.)
+        Assert.Equal(3, logger.Entries.Count(e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("Skipping billing invoice generated message with unparseable InvoiceId")));
+        // The shutdown poll logs nothing, so the three skip warnings are the whole log.
+        Assert.Equal(3, logger.Entries.Count);
+
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
     [Fact]
     public async Task PollAndProcessOne_MessageWithValueNull_LogsWarningAndContinues()
     {

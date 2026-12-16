@@ -247,6 +247,63 @@ public sealed class MeterReadingConsumerTests
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
 
+    // The scale-in boundary: the meter-reading producer is gone, so every poll is empty for a
+    // sustained stretch. The consumer must stay healthy through idle - N skip warnings and nothing
+    // published - and then terminate cleanly when the host stops it, leaving ExecuteTask un-faulted.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_SustainedEmptyPolls_PublishesNothingAndStopsCleanly(bool messageIsNull)
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var publisher = new RecordingUsageAggregatedPublisher();
+        var provider = BuildProvider(databaseName, publisher);
+
+        var emptyResult = messageIsNull
+            ? new ConsumeResult<string, MeterReadingRaw>()
+            : new ConsumeResult<string, MeterReadingRaw>
+            {
+                Message = new Message<string, MeterReadingRaw> { Key = "MTR-EMPTY" }
+            };
+
+        var consumer = new Mock<IConsumer<string, MeterReadingRaw>>();
+        consumer.Setup(c => c.Subscribe("meter.readings.raw"));
+        var pollCount = 0;
+        consumer.Setup(c => c.Consume(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            // Three sustained empty polls model the idle topic; the fourth is the host's shutdown.
+            if (++pollCount <= 3)
+            {
+                return emptyResult;
+            }
+
+            throw new OperationCanceledException();
+        });
+
+        var logger = new CapturingLogger<MeterReadingConsumer>();
+        var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
+
+        // Unbounded token: the loop must end because of the shutdown OCE, not a timer.
+        using var cts = new CancellationTokenSource();
+        await service.StartAsync(cts.Token);
+
+        var completed = await Task.WhenAny(service.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Same(service.ExecuteTask, completed);
+        await service.StopAsync(CancellationToken.None);
+
+        // Idle published nothing: no aggregated usage ever left this consumer.
+        Assert.Empty(publisher.Published);
+
+        // Exactly the three idle polls each logged one skip warning - no fault, no other log.
+        Assert.Equal(3, logger.Entries.Count(e =>
+            e.Level == LogLevel.Warning &&
+            e.Message == "Skipping meter reading message with no payload"));
+        Assert.Equal(3, logger.Entries.Count);
+
+        // The idle stretch neither faulted the service nor its surrounding catch block.
+        Assert.False(service.ExecuteTask!.IsFaulted);
+    }
+
     // Guid.TryParse rejects all three shapes: garbage, "" and a null ReadingId. The first two are what a
     // loose producer really sends (the schema has no pattern on the field), and the null is what a hand-built
     // record or a future ["null","string"] union would deliver - the one TryParse guard covers it either way.
