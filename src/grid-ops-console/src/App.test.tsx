@@ -36,6 +36,10 @@ vi.mock('./app/gatewayApi.ts', () => ({
     error: null,
   }),
   useLazyGeocodeAddressQuery: () => [vi.fn()],
+  useSetWorkOrderSessionMutation: () => [
+    vi.fn(() => ({ unwrap: () => Promise.resolve() })),
+    { isLoading: false, error: null },
+  ],
   useUpdateWorkOrderStatusMutation: () => [
     vi.fn(() => ({ unwrap: () => Promise.resolve() })),
     { isLoading: false, error: null },
