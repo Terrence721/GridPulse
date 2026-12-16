@@ -1,0 +1,254 @@
+# GridPulse HTTP / live-feed load test — manual dispatch only.
+#
+# Boots the full Aspire AppHost graph at DEMO volume, discovers the host-mapped
+# ports of the gateway and identity services (DCP assigns random host ports per
+# session, so they are found, never hardcoded), then drives them with k6:
+#
+#   * apiPhase  — the console's RTK-Query polling mix against the gateway
+#                 (work-orders, outages, me, geocode) + the Vite console root.
+#   * feedPhase — a handful of held SignalR anomaly-feed connections, the
+#                 dashboard tab's signature live connection.
+#
+# It is workflow_dispatch-only by design: the Aspire graph needs Docker +
+# ~minutes to settle, the run is short but not free, and a load test should
+# never gate a push/PR. A client-credentials token is minted once and shared
+# across every VU (an M2M token has no role claim, so the role-gated routes
+# answer 403 — that is the expected load response, not a failure).
+name: k6 Load Test (Dispatch-Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      k6-vus:
+        description: 'k6 apiPhase virtual users (the polling mix)'
+        default: '10'
+        required: false
+      k6-feed-vus:
+        description: 'k6 feedPhase virtual users (held SignalR live-feed connections)'
+        default: '5'
+        required: false
+      k6-duration:
+        description: 'k6 test duration'
+        default: '30s'
+        required: false
+      k6-version:
+        description: 'k6 release to download'
+        default: '0.55.0'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  k6-load:
+    name: GridPulse k6 load
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup Node.js
+        # The graph includes the notification-service and grid-ops-console Node apps
+        # (WithYarn), so the workspaces must be installed before DCP can start them.
+        # No `cache: yarn` — corepack owns the Yarn 4.18.0 pin, as in e2e.yml.
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Activate Yarn 4.18.0
+        run: corepack prepare yarn@4.18.0 --activate
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Aspire CLI
+        run: |
+          curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
+          export PATH="$HOME/.dotnet/tools:$PATH"
+
+      - name: Trust .NET development certificates
+        # DCP serves .NET service endpoints over HTTPS with the shared .NET dev cert.
+        # On Linux, dev-certs --trust writes hashed symlinks into
+        # ~/.aspnet/dev-certs/trust, which OpenSSL only honors via SSL_CERT_DIR.
+        # The export MUST come first; the AppHost step re-carries it as an env.
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust"
+          dotnet dev-certs https --trust
+
+      - name: Start AppHost in background
+        # SSL_CERT_DIR carries the trusted dev cert into the spawned service tree.
+        env:
+          SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
+        run: |
+          dotnet build src/AppHost -c Debug
+          dotnet run --project src/AppHost -c Debug \
+            > "$RUNNER_TEMP/apphost.log" 2>&1 &
+          APPHOST_PID=$!
+          echo "AppHost PID: $APPHOST_PID"
+          echo "APPHOST_PID=$APPHOST_PID" >> "$GITHUB_ENV"
+
+      - name: Wait for console to be ready
+        # The console (Vite, localhost:5107) only answers once the whole graph is up,
+        # so it is the readiness gate. Demo volume settles in well under 6 minutes.
+        timeout-minutes: 6
+        run: |
+          MAX_WAIT=360
+          ELAPSED=0
+          while [ $ELAPSED -lt $MAX_WAIT ]; do
+            if curl -s -o /dev/null -f http://localhost:5107/; then
+              echo "Console is healthy at http://localhost:5107"
+              exit 0
+            fi
+            sleep 5
+            ELAPSED=$((ELAPSED + 5))
+            echo "Waiting for console... $ELAPSED/$MAX_WAIT seconds"
+          done
+          echo "WARNING: Console not reachable within timeout"
+          exit 1
+
+      - name: Discover gateway and identity host ports
+        # DCP publishes the .NET services on RANDOM host ports per session, so the
+        # gateway and identity URLs are discovered, never hardcoded. Two mechanisms:
+        #   1. The Aspire dashboard resource API lists each resource's host-mapped
+        #      endpoint URL (the canonical source — what the dashboard UI renders).
+        #   2. A fallback sweep of the host's LISTENing TCP ports, probing each for
+        #      the gateway signature (GET /api/geocode -> 401) and the identity
+        #      signature (POST /connect/token -> 400/405, i.e. "this is the token
+        #      endpoint"), which is shape-independent.
+        run: |
+          set -uo pipefail
+          # 1) Pull the dashboard token out of the AppHost log (Dashboard: .../login?t=TOK).
+          TOK=""
+          TOK_LINE=$(grep -oE 'login\?t=[0-9a-f]+' "$RUNNER_TEMP/apphost.log" | tail -n1)
+          if [ -n "$TOK_LINE" ]; then TOK="${TOK_LINE#login?t=}"; fi
+          echo "Dashboard token: ${TOK:-<none found>}"
+
+          GATEWAY_URL=""
+          IDENTITY_URL=""
+          RAW="$RUNNER_TEMP/dashboard-resources.json"
+
+          # ---- Mechanism 1: Aspire dashboard resource API -----------------------------
+          if [ -n "$TOK" ]; then
+            curl -sk --max-time 20 -c "$RUNNER_TEMP/dash-cookies.txt" -L \
+              "https://localhost:17038/login?t=${TOK}" -o /dev/null \
+              -w "dashboard session HTTP %{http_code}\n" || true
+            curl -sk --max-time 20 -b "$RUNNER_TEMP/dash-cookies.txt" \
+              "https://localhost:17038/api/v1/resources" -o "$RAW" \
+              -w "dashboard resources HTTP %{http_code}\n" || true
+            # The dashboard's resource objects carry each host-mapped endpoint's url.
+            GATEWAY_URL=$(jq -r '.resources[] | select(.name=="grid-operations-gateway")
+              | (.endpoints[]? | select(.name=="http") | .url) // empty' "$RAW" 2>/dev/null | head -n1)
+            IDENTITY_URL=$(jq -r '.resources[] | select(.name=="identity")
+              | ((.endpoints[]? | select(.name=="https") | .url) // empty)
+                  // (.endpoints[]? | select(.name=="http") | .url) // empty' "$RAW" 2>/dev/null | head -n1)
+          fi
+          echo "dashboard -> gateway=${GATEWAY_URL:-<none>} identity=${IDENTITY_URL:-<none>}"
+
+          # ---- Mechanism 2: sweep host-listening ports for service signatures ---------
+          if [ -z "$GATEWAY_URL" ] || [ -z "$IDENTITY_URL" ]; then
+            echo "Falling back to a sweep of host-listening ports..."
+            LISTENING="$RUNNER_TEMP/listening-ports.txt"
+            ss -Hltn 2>/dev/null | awk '{print $4}' | grep -oE '[0-9]+$' | sort -un > "$LISTENING" || true
+            echo "Listening ports: $(tr '\n' ' ' < "$LISTENING")"
+            for PORT in $(cat "$LISTENING"); do
+              [ -z "$GATEWAY_URL" ] && {
+                CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 2 "http://localhost:${PORT}/api/geocode" 2>/dev/null || echo 000)
+                if [ "$CODE" = "401" ]; then
+                  GATEWAY_URL="http://localhost:${PORT}"
+                  echo "  gateway signature on host port ${PORT} (GET /api/geocode -> 401)"
+                fi
+              }
+              [ -z "$IDENTITY_URL" ] && {
+                CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 2 -X POST "http://localhost:${PORT}/connect/token" -d "" 2>/dev/null || echo 000)
+                if [ "$CODE" = "400" ] || [ "$CODE" = "405" ]; then
+                  IDENTITY_URL="http://localhost:${PORT}"
+                  echo "  identity signature on host port ${PORT} (POST /connect/token -> ${CODE})"
+                fi
+              }
+              [ -n "$GATEWAY_URL" ] && [ -n "$IDENTITY_URL" ] && break
+            done
+          fi
+
+          echo "Discovered gateway=${GATEWAY_URL:-<none>} identity=${IDENTITY_URL:-<none>}"
+          if [ -n "$RAW" ] && [ -s "$RAW" ]; then echo "---- raw dashboard resources (diagnostic) ----"; cat "$RAW"; fi
+          if [ -z "$GATEWAY_URL" ] || [ -z "$IDENTITY_URL" ]; then
+            echo "ERROR: could not discover both gateway and identity host ports."
+            exit 1
+          fi
+          echo "GATEWAY_URL=$GATEWAY_URL" >> "$GITHUB_ENV"
+          echo "IDENTITY_URL=$IDENTITY_URL" >> "$GITHUB_ENV"
+
+      - name: Install k6
+        run: |
+          set -e
+          K6_VERSION="${{ inputs.k6-version }}"
+          curl -sSL -o /tmp/k6.zip "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.zip"
+          command -v unzip >/dev/null 2>&1 || (apt-get update -qq && sudo apt-get install -y -qq unzip)
+          unzip -o /tmp/k6.zip -d /tmp/k6bin
+          sudo install /tmp/k6bin/k6 /usr/local/bin/k6
+          k6 version
+
+      - name: Run k6 load test
+        # The test at tests/Performance/k6/gridpulse-load.js drives the gateway HTTP
+        # surface (apiPhase) and held SignalR live-feed connections (feedPhase). The
+        # discovered host URLs are passed in as env; the script mints one
+        # client-credentials token in setup() and shares it across every VU.
+        env:
+          GATEWAY_URL: ${{ env.GATEWAY_URL }}
+          IDENTITY_URL: ${{ env.IDENTITY_URL }}
+          CONSOLE_URL: http://localhost:5107
+          SMOKE_TEST_CLIENT_SECRET: smoke-test-client-secret
+          K6_VUS: ${{ inputs.k6-vus }}
+          K6_FEED_VUS: ${{ inputs.k6-feed-vus }}
+          K6_DURATION: ${{ inputs.k6-duration }}
+        run: |
+          set -e
+          k6 run tests/Performance/k6/gridpulse-load.js \
+            --out json="$RUNNER_TEMP/k6-results.json"
+
+      - name: Stop AppHost
+        if: always()
+        run: |
+          if [ -n "${APPHOST_PID:-}" ]; then
+            echo "Stopping AppHost PID $APPHOST_PID"
+            kill -- -"$APPHOST_PID" 2>/dev/null || kill "$APPHOST_PID" 2>/dev/null || true
+          fi
+          pkill -f 'Aspire.Hosting' 2>/dev/null || true
+          pkill -f 'dcp' 2>/dev/null || true
+          sleep 5
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          docker system prune -f 2>/dev/null || true
+
+      - name: Upload AppHost log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: k6-apphost-log
+          path: ${{ runner.temp }}/apphost.log
+          retention-days: 14
+
+      - name: Upload k6 results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: k6-results
+          path: |
+            ${{ runner.temp }}/k6-results.json
+            ${{ runner.temp }}/dashboard-resources.json
+            ${{ runner.temp }}/listening-ports.txt
+          retention-days: 14
