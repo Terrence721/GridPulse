@@ -463,4 +463,54 @@ public class UsageAggregationEndpointsTests : IClassFixture<UsageAggregationTest
         var response = await client.GetAsync(route, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    // JSON usage-series endpoints alongside the existing ESPI group
+    [Fact]
+    public async Task Get_UsageSeries_ReturnsKwhSeries_WhenAuthenticated()
+    {
+        _factory.SeedHourlyUsage();
+
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync($"/api/usage/{UsageAggregationTestWebApplicationFactory.SeededAccountId}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains(UsageAggregationTestWebApplicationFactory.SeededAccountId, body);
+    }
+
+    [Fact]
+    public async Task Get_UsageSeriesSummary_ReturnsSummary_WhenAuthenticated()
+    {
+        _factory.SeedHourlyUsage();
+
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync($"/api/usage/{UsageAggregationTestWebApplicationFactory.SeededAccountId}/summary", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        // Should contain reading count and total kWh
+        Assert.Contains("reading", body.ToLower());
+        Assert.Contains("kwh", body.ToLower());
+    }
+
+    // Anonymous access should get 401 since all usage endpoints require authorization
+    [Fact]
+    public async Task Get_UsageSeries_Returns401_WhenAnonymous()
+    {
+        var client = _factory.CreateAnonymousClient();
+
+        var response = await client.GetAsync($"/api/usage/{UsageAggregationTestWebApplicationFactory.SeededAccountId}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Get_UsageSeriesSummary_Returns401_WhenAnonymous()
+    {
+        var client = _factory.CreateAnonymousClient();
+
+        var response = await client.GetAsync($"/api/usage/{UsageAggregationTestWebApplicationFactory.SeededAccountId}/summary", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
 }

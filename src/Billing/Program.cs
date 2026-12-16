@@ -16,6 +16,7 @@ builder.Services.Configure<RatePlanOptions>(
     builder.Configuration.GetSection(RatePlanOptions.SectionName));
 builder.AddValidatedOptions<BillingOptions>(BillingOptions.SectionName);
 builder.AddValidatedOptions<StripeOptions>(StripeOptions.SectionName);
+builder.AddApiAuthentication(audience: "grid-ops-api");
 builder.Services.AddScoped<InvoiceGenerator>();
 
 builder.Services.AddSingleton<ISchemaRegistryClient>(_ =>
@@ -89,6 +90,8 @@ if (app.Environment.IsProduction())
     app.UseHsts();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapDefaultEndpoints();
 
 if (!app.Services.TryValidateStartupOptions<BillingOptions>())
@@ -134,6 +137,56 @@ using (var scope = app.Services.CreateScope())
         dbContext.Database.Migrate();
     }
 }
+
+// Invoice history endpoints (Phase 4b): protected by the same auth middleware added above.
+var invoices = app.MapGroup("/api/invoices").RequireAuthorization();
+invoices.MapGet("/{accountId}", async (string accountId, BillingDbContext db) =>
+{
+    var invoices = await db.Invoices
+        .Where(i => i.AccountId == accountId)
+        .OrderByDescending(i => i.PeriodStart)
+        .Select(i => new
+        {
+            Id = i.Id,
+            AccountId = i.AccountId,
+            PeriodStart = i.PeriodStart,
+            PeriodEnd = i.PeriodEnd,
+            TotalKwh = i.TotalKwh,
+            AmountDue = i.AmountDue,
+            RatePlanType = i.RatePlanType,
+            GeneratedAt = i.GeneratedAt,
+            DueDate = i.DueDate,
+            Status = i.Status
+        })
+        .ToListAsync();
+    return Results.Ok(invoices);
+});
+
+invoices.MapGet("/{accountId}/{id:guid}", async (string accountId, Guid id, BillingDbContext db) =>
+{
+    var invoice = await db.Invoices
+        .Where(i => i.AccountId == accountId && i.Id == id)
+        .Select(i => new
+        {
+            Id = i.Id,
+            AccountId = i.AccountId,
+            PeriodStart = i.PeriodStart,
+            PeriodEnd = i.PeriodEnd,
+            TotalKwh = i.TotalKwh,
+            AmountDue = i.AmountDue,
+            RatePlanType = i.RatePlanType,
+            GeneratedAt = i.GeneratedAt,
+            DueDate = i.DueDate,
+            Status = i.Status,
+            PaidAt = i.PaidAt,
+            StripeCheckoutSessionId = i.StripeCheckoutSessionId,
+            StripePaymentIntentId = i.StripePaymentIntentId
+        })
+        .FirstOrDefaultAsync();
+
+    if (invoice is null) { return Results.NotFound(); }
+    return Results.Ok(invoice);
+});
 
 app.MapPost("/webhooks/stripe", async (HttpRequest request, StripeWebhookHandler handler, CancellationToken cancellationToken) =>
 {
