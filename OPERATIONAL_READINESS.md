@@ -32,7 +32,8 @@
 - ✅ `src/ServiceDefaults/Extensions.cs` build succeeded with `dotnet build ... -p:OutputPath=bin/phase4-verify/`
 - ✅ All 39 `AddServiceDefaultsTests` and all `MapDefaultEndpointsTests` pass
 - ✅ Git commit: "Phase 4: Add OpenTelemetry resource enrichment..."
-- ✅ Smoke test: `docker compose --profile monitoring up --build --wait` ran successfully on the 16 GB host — all 15 services (identity, account-customer, usage-aggregation, billing, grid-operations, grid-operations-gateway, notification-service, postgres, kafka, schema-registry, otel-collector, prometheus, grafana, jaeger) reported `healthy`. Compose-side `deploy.resources.limits` bounds every service (cpu: 0.5-1.0, memory: 512M-1G). No services OOM'd the host.
+- ✅ Compose smoke (local): `docker compose --profile monitoring up --build --wait` brought up the 15-service monitoring set — the 11 always-on services (postgres, kafka, schema-registry, identity, account-customer, usage-aggregation, billing, grid-operations, grid-operations-gateway, notification-service, grid-ops-console) plus the 4 monitoring-profile services (otel-collector, prometheus, grafana, jaeger) — and each reported `healthy`, held under the host cap by compose-side `deploy.resources.limits` (cpus: 0.5–1.0, memory: 512M–1G).
+- ⚠️ That local success is *not* the readiness gate. The capped **compose** variant can settle on a 16 GB host, but the **Aspire/DCP** graph that e2e/CI drives is uncapped and OOMs or flakes the warmup health checks there (§3) — so the authoritative green signal is CI (`e2e.yml`, the perf workflow), not a local run. A passing local `--wait` is encouraging, not proof of operational readiness.
 
 ---
 
