@@ -142,7 +142,7 @@ jobs:
 
       - name: DR - Upload Kafka backups
         if: ${{ inputs.run-dr-verify && always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dr-kafka-backups
           path: |
@@ -153,7 +153,7 @@ jobs:
 
       - name: DR - Upload Identity secrets
         if: ${{ inputs.run-dr-verify && always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dr-identity-secrets
           path: |
