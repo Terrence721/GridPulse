@@ -1,0 +1,52 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "request-latency",
+    "title": "Request Latency per Service",
+    "timezone": "browser",
+    "tags": ["gridpulse", "latency", "service"],
+    "panels": [
+      {
+        "type": "stat",
+        "title": "Billing Request Latency (p95)",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(gridpulse_billing_request_duration_seconds_bucket[1m])) by (le)",
+            "legendFormat": "p95"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Usage Aggregation Request Latency (p95)",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(gridpulse_usage_aggregation_request_duration_seconds_bucket[1m])) by (le)",
+            "legendFormat": "p95"
+          }
+        ],
+        "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Identity Request Latency (p95)",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(gridpulse_identity_request_duration_seconds_bucket[1m])) by (le)",
+            "legendFormat": "p95"
+          }
+        ],
+        "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 }
+      }
+    ],
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "15s"
+  },
+  "folder": "",
+  "overwrite": false
+}

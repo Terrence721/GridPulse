@@ -100,6 +100,12 @@ public static class Extensions
                     new KeyValuePair<string, object>("host.name", Environment.MachineName),
                     new KeyValuePair<string, object>("process.pid", Process.GetCurrentProcess().Id)
                 ]);
+                // Add deployment identifier if available
+                var deployment = builder.Configuration["DEPLOYMENT_NAME"];
+                if (!string.IsNullOrEmpty(deployment))
+                {
+                    resource.AddAttributes([new KeyValuePair<string, object>("deployment.name", deployment)]);
+                }
             });
 
         builder.AddOpenTelemetryExporters();
@@ -123,10 +129,9 @@ public static class Extensions
         //       .UseAzureMonitor();
         //}
 
-        // The OTLP exporter defaults to localhost:4317 when no endpoint is configured.
-        // If the user explicitly sets OTEL_EXPORTER_OTLP_ENDPOINT, the gate in
-        // AddOpenTelemetryExporters will add the exporter; otherwise the library
-        // default takes effect.
+        // The gate in AddOpenTelemetryExporters adds UseOtlpExporter only when
+        // OTEL_EXPORTER_OTLP_ENDPOINT is configured. Otherwise the library default
+        // applies, which the compose stack overrides via the env var.
         return builder;
     }
 

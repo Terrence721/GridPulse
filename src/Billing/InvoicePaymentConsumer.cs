@@ -16,6 +16,11 @@ public sealed class InvoicePaymentConsumer(
 {
     private readonly IDeadLetterProducer _deadLetterProducer = deadLetterProducer;
 
+    // Metrics: count processed/failed/skipped messages for observability
+    private int _processedCount;
+    private int _failedCount;
+    private int _skippedCount;
+
     /// <summary>
     /// Polls one Kafka message and processes it (or logs/ignores errors).
     /// Returns true when the loop should continue, false when cancellation is requested.
@@ -57,6 +62,7 @@ public sealed class InvoicePaymentConsumer(
             }
 
             logger.LogWarning(ex, "Failed to consume a billing invoice generated message");
+            _failedCount++;
             return true;
         }
 
@@ -69,6 +75,7 @@ public sealed class InvoicePaymentConsumer(
             logger.LogWarning(
                 "Skipping billing invoice generated message with unparseable InvoiceId '{InvoiceId}'",
                 messageValue?.InvoiceId);
+            _skippedCount++;
             return true;
         }
 
@@ -79,6 +86,7 @@ public sealed class InvoicePaymentConsumer(
             logger.LogWarning(
                 "Skipping billing invoice generated message with unparseable InvoiceId '{InvoiceId}'",
                 messageValue.InvoiceId);
+            _skippedCount++;
             return true;
         }
 
@@ -94,9 +102,11 @@ public sealed class InvoicePaymentConsumer(
             // crash this BackgroundService - .NET's default BackgroundServiceExceptionBehavior
             // is StopHost, which would take down the entire Billing process (including
             // UsageAggregatedConsumer) as collateral damage over one bad invoice.
+            _failedCount++;
             logger.LogWarning(ex, "Failed to initiate Stripe payment for invoice {InvoiceId}", invoiceId);
         }
 
+        _processedCount++;
         return true;
     }
 
@@ -108,5 +118,10 @@ public sealed class InvoicePaymentConsumer(
         {
             // Loop until PollAndProcessOneAsync returns false (cancellation).
         }
+
+        // Surface consumed-message metrics for observability dashboards.
+        logger.LogInformation(
+            "InvoicePaymentConsumer metrics — processed: {Processed}, failed: {Failed}, skipped: {Skipped}",
+            _processedCount, _failedCount, _skippedCount);
     }
 }

@@ -1,3 +1,4 @@
+using OpenTelemetry.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -9,6 +10,8 @@ public sealed class InvoiceGenerator(
     IOptions<BillingOptions> billingOptions,
     IBillingInvoiceGeneratedPublisher publisher)
 {
+    private static readonly Meter _meter = new Meter("gridpulse-invoice-generator");
+    private static readonly Histogram _generationLatencyHistogram = _meter.CreateHistogram<double>("gridpulse_invoice_generation_duration_seconds", description: "Duration of invoice generation in seconds", unit: "s");
     public async Task<Invoice> GenerateAsync(string accountId, DateTimeOffset periodStart, DateTimeOffset periodEnd, double totalKwh, CancellationToken cancellationToken)
     {
         var ratePlanType = billingOptions.Value.DefaultRatePlanType;
@@ -40,9 +43,12 @@ public sealed class InvoiceGenerator(
 
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        await publisher.PublishAsync(invoice, cancellationToken);
+    var generationDuration = (DateTimeOffset.UtcNow - generationStart).TotalSeconds;
+    _generationLatencyHistogram.Record(generationDuration);
 
-        return invoice;
+    await publisher.PublishAsync(invoice, cancellationToken);
+
+    return invoice;
     }
 
     private static IRatePlan CreateRatePlan(string ratePlanType, RatePlanOptions options) => ratePlanType switch

@@ -1,0 +1,40 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "consumer-lag",
+    "title": "Kafka Consumer Lag",
+    "timezone": "browser",
+    "tags": ["gridpulse", "kafka", "consumer"],
+    "panels": [
+      {
+        "type": "stat",
+        "title": "Billing Consumer Lag",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "gridpulse_billing_consumer_lag",
+            "legendFormat": "{{consumer_group}}"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Usage Aggregation Consumer Lag",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "gridpulse_usage_aggregation_consumer_lag",
+            "legendFormat": "{{consumer_group}}"
+          }
+        ],
+        "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 }
+      }
+    ],
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "15s"
+  },
+  "folder": "",
+  "overwrite": false
+}

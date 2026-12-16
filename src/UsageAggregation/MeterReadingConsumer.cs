@@ -1,6 +1,7 @@
 using Confluent.Kafka;
 using GridPulse.UsageAggregation.Avro;
 using Microsoft.Extensions.Hosting;
+using OpenTelemetry.Metrics;
 
 namespace GridPulse.UsageAggregation;
 
@@ -10,6 +11,10 @@ public sealed class MeterReadingConsumer(
     IDeadLetterProducer deadLetterProducer,
     ILogger<MeterReadingConsumer> logger) : BackgroundService
 {
+    private static readonly Meter _meter = new Meter("gridpulse-meter-reading-consumer");
+    private static readonly Counter<long> _messagesProcessedCounter = _meter.CreateCounter<long>("gridpulse_meter_reading_messages_processed_total", description: "Total meter reading messages successfully processed");
+    private static readonly Counter<long> _messagesSkippedCounter = _meter.CreateCounter<long>("gridpulse_meter_reading_messages_skipped_total", description: "Total meter reading messages skipped (no payload, no AccountId, invalid ReadingId)");
+    private static readonly Counter<long> _messagesFailedCounter = _meter.CreateCounter<long>("gridpulse_meter_reading_messages_failed_total", description: "Total meter reading messages failed to process after retries");
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         consumer.Subscribe("meter.readings.raw");
@@ -63,18 +68,21 @@ public sealed class MeterReadingConsumer(
                 // A ConsumeResult with no Message (or a Message with no Value) carries nothing
                 // to process. Skipping it here keeps the loop alive instead of faulting the
                 // whole BackgroundService over an empty poll.
+                _messagesSkippedCounter.Add(1);
                 logger.LogWarning("Skipping meter reading message with no payload");
                 continue;
             }
 
             if (string.IsNullOrEmpty(raw.AccountId))
             {
+                _messagesSkippedCounter.Add(1);
                 logger.LogWarning("Skipping meter reading {ReadingId} from {MeterId} with no AccountId", raw.ReadingId, raw.MeterId);
                 continue;
             }
 
             if (!Guid.TryParse(raw.ReadingId, out var readingId))
             {
+                _messagesSkippedCounter.Add(1);
                 logger.LogWarning("Skipping meter reading from {MeterId} with invalid ReadingId '{ReadingId}'", raw.MeterId, raw.ReadingId);
                 continue;
             }
@@ -89,8 +97,9 @@ public sealed class MeterReadingConsumer(
             try
             {
                 using var scope = scopeFactory.CreateScope();
-                var processor = scope.ServiceProvider.GetRequiredService<ReadingProcessor>();
+                var processor = scope.ServiceProvider.GetRequiredService<ReadingProcessor>;
                 await processor.ProcessAsync(request, stoppingToken);
+                _messagesProcessedCounter.Add(1);
             }
             catch (Exception ex)
             {
@@ -98,6 +107,7 @@ public sealed class MeterReadingConsumer(
                 // BackgroundService - .NET's default BackgroundServiceExceptionBehavior is
                 // StopHost, which would permanently stop meter-reading processing for the
                 // rest of the process's lifetime over one bad/transient failure.
+                _messagesFailedCounter.Add(1);
                 logger.LogWarning(ex, "Failed to process meter reading {ReadingId} from {MeterId}", raw.ReadingId, raw.MeterId);
             }
         }

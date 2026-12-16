@@ -1,6 +1,7 @@
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry.Metrics;
 
 // Same namespace as the rest of ServiceDefaults (Extensions.cs, M2MClientCredentialsHandler.cs):
 // every consumer project already sees this type with no extra using.
@@ -30,6 +31,11 @@ public interface IDeadLetterProducer
 public sealed class DeadLetterProducer : IDeadLetterProducer
 {
     public const string DlqSuffix = ".dlq";
+
+    private readonly IProducer<Null, byte[]> _producer;
+    private readonly ILogger<DeadLetterProducer> _logger;
+    private static readonly Meter _meter = new Meter("gridpulse-dead-letter-producer");
+    private static readonly Counter<long> _routedCounter = _meter.CreateCounter<long>("gridpulse_deadletter_routed_total", description: "Total records routed to dead-letter queue");
 
     private readonly IProducer<Null, byte[]> _producer;
     private readonly ILogger<DeadLetterProducer> _logger;
@@ -69,6 +75,7 @@ public sealed class DeadLetterProducer : IDeadLetterProducer
             // what Serializers.Null is for - a `Key = null` initializer would be a null literal
             // assigned to the non-nullable Null type.
             await _producer.ProduceAsync(dlqTopic, new Message<Null, byte[]> { Value = payload, Headers = headers }, ct);
+            _routedCounter.Add(1);
             _logger.LogInformation("Routed undecodable record from {OriginalTopic} {Partition}@{Offset} to {DlqTopic}",
                 originalTopic, partition, offset, dlqTopic);
         }
