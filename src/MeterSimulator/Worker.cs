@@ -48,39 +48,49 @@ public sealed class Worker : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            foreach (var meterId in meterIds)
-            {
-                var reading = _generator.Generate(meterId, _options.IntervalSeconds);
-                var message = new Message<string, MeterReadingRaw>
-                {
-                    Key = reading.MeterId,
-                    Value = new MeterReadingRaw
-                    {
-                        MeterId = reading.MeterId,
-                        AccountId = _accountLookupCache.GetAccountId(reading.MeterId).ToString(),
-                        TimestampUnixMilliseconds = reading.Timestamp.ToUnixTimeMilliseconds(),
-                        Kwh = reading.Kwh,
-                        ReadingId = reading.ReadingId.ToString()
-                    }
-                };
+            // MeterReadingGenerator holds a mutable per-meter cursor and is not thread-safe,
+            // so generate all readings sequentially; the produce below is what we parallelize.
+            var readings = meterIds
+                .Select(id => _generator.Generate(id, _options.IntervalSeconds))
+                .ToList();
 
-                try
-                {
-                    await _producer.ProduceAsync("meter.readings.raw", message, stoppingToken);
-
-                    _logger.LogInformation(
-                        "Sent reading {ReadingId} from {MeterId}: {Kwh} kWh at {Timestamp}",
-                        reading.ReadingId, reading.MeterId, reading.Kwh, reading.Timestamp);
-                }
-                catch (ProduceException<string, MeterReadingRaw> ex)
-                {
-                    _logger.LogWarning(ex,
-                        "Failed to send reading {ReadingId} from {MeterId}",
-                        reading.ReadingId, reading.MeterId);
-                }
-            }
+            // Parallel produce: the interval is the pacing control, not per-message latency.
+            // Each meter's failure is caught independently so one transient produce error
+            // can't hold up the whole cycle.
+            await Task.WhenAll(readings.Select(ProduceReadingAsync));
 
             await Task.Delay(interval, stoppingToken);
+        }
+
+        async Task ProduceReadingAsync(MeterReading reading)
+        {
+            var message = new Message<string, MeterReadingRaw>
+            {
+                Key = reading.MeterId,
+                Value = new MeterReadingRaw
+                {
+                    MeterId = reading.MeterId,
+                    AccountId = _accountLookupCache.GetAccountId(reading.MeterId).ToString(),
+                    TimestampUnixMilliseconds = reading.Timestamp.ToUnixTimeMilliseconds(),
+                    Kwh = reading.Kwh,
+                    ReadingId = reading.ReadingId.ToString()
+                }
+            };
+
+            try
+            {
+                await _producer.ProduceAsync("meter.readings.raw", message, stoppingToken);
+
+                _logger.LogInformation(
+                    "Sent reading {ReadingId} from {MeterId}: {Kwh} kWh at {Timestamp}",
+                    reading.ReadingId, reading.MeterId, reading.Kwh, reading.Timestamp);
+            }
+            catch (ProduceException<string, MeterReadingRaw> ex)
+            {
+                _logger.LogWarning(ex,
+                    "Failed to send reading {ReadingId} from {MeterId}",
+                    reading.ReadingId, reading.MeterId);
+            }
         }
     }
 }
