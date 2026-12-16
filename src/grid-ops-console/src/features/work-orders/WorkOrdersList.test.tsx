@@ -1,21 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import WorkOrdersList from './WorkOrdersList'
+import { useGetWorkOrdersQuery } from '../../app/gatewayApi.ts'
 
 // Mock the gateway API
 vi.mock('../../app/gatewayApi.ts', () => ({
-  useGetWorkOrdersQuery: vi.fn(),
-  useLazyGeocodeAddressQuery: vi.fn(),
+  useGetWorkOrdersQuery: vi.fn(() => ({ data: [], isLoading: false, error: null })),
+  useLazyGeocodeAddressQuery: vi.fn(() => [vi.fn()]),
+  useSetWorkOrderSessionMutation: vi.fn(),
 }))
-
-const { useGetWorkOrdersQuery, useLazyGeocodeAddressQuery } = await import('../../app/gatewayApi.ts')
 
 describe('WorkOrdersList', () => {
   const mockGeocodeTrigger = vi.fn()
+  const mockSetSession = vi.fn()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
-    ;(useLazyGeocodeAddressQuery as ReturnType<typeof vi.fn>).mockReturnValue([mockGeocodeTrigger])
+    const gatewayModule = await import('../../app/gatewayApi.ts')
+    ;(gatewayModule.useLazyGeocodeAddressQuery as ReturnType<typeof vi.fn>).mockReturnValue([mockGeocodeTrigger])
+    ;(gatewayModule.useSetWorkOrderSessionMutation as ReturnType<typeof vi.fn>).mockReturnValue([
+      mockSetSession.mockReturnValue({ unwrap: vi.fn().mockResolvedValue({}) }),
+      { isLoading: false, isError: false },
+    ])
   })
 
   afterEach(() => {
@@ -347,6 +353,168 @@ describe('WorkOrdersList', () => {
     expect(screen.getByText('123 Main St')).toBeInTheDocument()
     expect(screen.getByText('456 Oak Ave')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+  })
+
+  const sessionFixture = [
+    {
+      id: '1',
+      hazardType: 'DownedLine',
+      status: 'Dispatched',
+      streetNumber: 123,
+      streetName: 'Main St',
+      assignedCrew: 'Crew1',
+      // Started an hour ago, still working.
+      crewStartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      crewStoppedAt: null,
+      createdAt: '2024-01-01T00:00:00Z',
+    },
+    {
+      id: '2',
+      hazardType: 'TransformerFire',
+      status: 'Repaired',
+      streetNumber: 456,
+      streetName: 'Oak Ave',
+      assignedCrew: 'Crew2',
+      crewStartedAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
+      crewStoppedAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+      createdAt: '2024-01-01T00:00:00Z',
+    },
+    {
+      id: '3',
+      hazardType: 'TreeOnLine',
+      status: 'Reported',
+      streetNumber: 789,
+      streetName: 'Elm St',
+      assignedCrew: 'Crew3',
+      crewStartedAt: null,
+      crewStoppedAt: null,
+      createdAt: '2024-01-01T00:00:00Z',
+    },
+  ]
+
+  it('hides the crew session detail until the row is expanded', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: sessionFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    // Collapsed: no session readouts and no Start/Stop controls anywhere.
+    expect(screen.queryByText(/working \d+m/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/total \d+m/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start session' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop session' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expand row details' })[0])
+
+    const detail = screen.getByText(/^Crew:/).closest('td')
+    expect(detail).not.toBeNull()
+    expect(within(detail!).getByText('Crew: Crew1')).toBeInTheDocument()
+    expect(within(detail!).getByText(/started/)).toBeInTheDocument()
+    expect(within(detail!).getByText(/working 60m/)).toBeInTheDocument()
+    expect(within(detail!).queryByText(/total/)).not.toBeInTheDocument()
+    // An open session offers Stop, not Start.
+    expect(within(detail!).queryByRole('button', { name: 'Start session' })).not.toBeInTheDocument()
+    expect(within(detail!).getByRole('button', { name: 'Stop session' })).toBeInTheDocument()
+  })
+
+  it('shows a finished session as a total, with no Start or Stop control', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: sessionFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expand row details' })[1])
+
+    const detail = screen.getByText(/^Crew:/).closest('td')
+    expect(detail).not.toBeNull()
+    expect(within(detail!).getByText('Crew: Crew2')).toBeInTheDocument()
+    expect(within(detail!).getByText(/started/)).toBeInTheDocument()
+    expect(within(detail!).getByText(/stopped/)).toBeInTheDocument()
+    expect(within(detail!).getByText(/total 60m/)).toBeInTheDocument()
+    expect(within(detail!).queryByText(/working/)).not.toBeInTheDocument()
+    expect(within(detail!).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('reports an unstarted session and offers Start', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: sessionFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expand row details' })[2])
+
+    const detail = screen.getByText(/^Crew:/).closest('td')
+    expect(detail).not.toBeNull()
+    expect(within(detail!).getByText(/not started/)).toBeInTheDocument()
+    expect(within(detail!).getByRole('button', { name: 'Start session' })).toBeInTheDocument()
+    expect(within(detail!).queryByRole('button', { name: 'Stop session' })).not.toBeInTheDocument()
+  })
+
+  it('posts the session action for the expanded row', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: sessionFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expand row details' })[2])
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+
+    expect(mockSetSession).toHaveBeenCalledWith({ id: '3', action: 'start' })
+  })
+
+  it('alerts when the session mutation fails', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    mockSetSession.mockReturnValue({ unwrap: vi.fn().mockRejectedValue(new Error('nope')) })
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: sessionFixture,
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expand row details' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledWith('Could not stop the crew session for that work order.')
+    })
+  })
+
+  it('offers no session control for a row with no assigned crew', () => {
+    ;(useGetWorkOrdersQuery as ReturnType<typeof vi.fn>).mockReturnValue({
+      data: [
+        {
+          id: '1',
+          hazardType: 'DownedLine',
+          status: 'Reported',
+          streetNumber: 123,
+          streetName: 'Main St',
+          assignedCrew: null,
+          crewStartedAt: null,
+          crewStoppedAt: null,
+          createdAt: '2024-01-01T00:00:00Z',
+        },
+      ],
+      isLoading: false,
+      error: null,
+    })
+
+    render(<WorkOrdersList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand row details' }))
+
+    const detail = screen.getByText(/^Crew:/).closest('td')
+    expect(detail).not.toBeNull()
+    expect(within(detail!).getByText('Crew: Unassigned')).toBeInTheDocument()
+    expect(within(detail!).getByText(/not started/)).toBeInTheDocument()
+    expect(within(detail!).queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('shows an empty-match row when no work order satisfies the filters', () => {

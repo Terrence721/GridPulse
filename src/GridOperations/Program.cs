@@ -145,6 +145,22 @@ app.MapPatch("/work-orders/{id:guid}/status", async (Guid id, UpdateWorkOrderSta
     return updated ? Results.Ok(workOrder) : Results.BadRequest($"Cannot transition from '{workOrder.Status}' to '{request.Status}'.");
 });
 
+// The gateway forwards POST /api/work-orders/{id}/session here; without this route every
+// console Start/Stop click came back as a 404 and the crew timestamps stayed null.
+app.MapPost("/work-orders/{id:guid}/session", async (Guid id, SetWorkOrderSessionRequest request, GridOperationsDbContext db, WorkOrderStatusUpdater updater, CancellationToken cancellationToken) =>
+{
+    var workOrder = await db.WorkOrders.FindAsync([id], cancellationToken);
+    if (workOrder is null)
+    {
+        return Results.NotFound();
+    }
+
+    var recorded = await updater.SetSessionAsync(workOrder, request.Action, cancellationToken);
+    return recorded
+        ? Results.Ok(workOrder)
+        : Results.BadRequest($"Unknown session action '{request.Action}'. Valid values: start, stop.");
+});
+
 app.MapGet("/outages", async (GridOperationsDbContext db, CancellationToken cancellationToken) =>
     await db.Outages.ToListAsync(cancellationToken));
 

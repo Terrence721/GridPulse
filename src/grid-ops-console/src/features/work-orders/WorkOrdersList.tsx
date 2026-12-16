@@ -1,5 +1,9 @@
 import { Fragment, useState } from 'react'
-import { useGetWorkOrdersQuery, useLazyGeocodeAddressQuery } from '../../app/gatewayApi.ts'
+import {
+  useGetWorkOrdersQuery,
+  useLazyGeocodeAddressQuery,
+  useSetWorkOrderSessionMutation,
+} from '../../app/gatewayApi.ts'
 import MapModal from './MapModal.tsx'
 import {
   EMPTY_WORK_ORDER_FILTER,
@@ -47,9 +51,15 @@ function FilterSelect({
   )
 }
 
+// Whole minutes elapsed between two instants, for the "working Nm" / "total Nm" readouts.
+function minutesBetween(from: string, to: string) {
+  return Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 60000))
+}
+
 function WorkOrdersList() {
   const { data: workOrders, isLoading, error } = useGetWorkOrdersQuery()
   const [geocodeAddress] = useLazyGeocodeAddressQuery()
+  const [setSession, sessionMutation] = useSetWorkOrderSessionMutation()
   const [mapLocation, setMapLocation] = useState<{ latitude: number; longitude: number } | null>(null)
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set())
   const [filter, setFilter] = useState<WorkOrderFilter>(EMPTY_WORK_ORDER_FILTER)
@@ -73,6 +83,16 @@ function WorkOrdersList() {
       setMapLocation(result)
     } catch {
       alert('Could not locate that address on the map.')
+    }
+  }
+
+  // The mutation invalidates the WorkOrders tag, so the list refetches with the new
+  // timestamps; the row itself stays expanded because expandedIds is keyed by work-order id.
+  async function changeSession(id: string, action: 'start' | 'stop') {
+    try {
+      await setSession({ id, action }).unwrap()
+    } catch {
+      alert(`Could not ${action} the crew session for that work order.`)
     }
   }
 
@@ -143,6 +163,8 @@ function WorkOrdersList() {
             // expand control, so they stay plain text with no button at all.
             const locationKnown = Boolean(wo.streetNumber && wo.streetName && wo.streetName !== 'Unknown')
             const expanded = expandedIds.has(wo.id)
+            const started = wo.crewStartedAt != null
+            const stopped = wo.crewStoppedAt != null
             return (
               <Fragment key={wo.id}>
                 <tr className="border-b border-slate-200 last:border-0 hover:bg-slate-50">
@@ -182,42 +204,50 @@ function WorkOrdersList() {
                     </td>
                   </tr>
                 )}
-                {locationKnown && (
+                {/* The crew/session detail row is what the (+) control reveals, so it is
+                    gated on `expanded` - not on the location, which only decides whether the
+                    control exists at all. */}
+                {expanded && (
                   <tr className="border-b border-slate-200 last:border-0 bg-slate-100">
-                    <td colSpan={6} className="px-4 py-3 text-sm text-slate-700 text-center">
-                      {wo.assignedCrew ?? '—'}
-                      {wo.crewStartedAt != null
-                        ? ` • started ${new Date(wo.crewStartedAt).toLocaleTimeString()}`
-                        : ' • not started'}
-                      {wo.crewStoppedAt != null
-                        ? ` • stopped ${new Date(wo.crewStoppedAt).toLocaleTimeString()}`
-                        : ''}
-                      {wo.crewStartedAt != null && wo.crewStoppedAt == null
-                        ? ` • working ${Math.round((new Date().getTime() - new Date(wo.crewStartedAt).getTime()) / 60000)}m`
-                        : ''}
-                      {wo.crewStartedAt != null && wo.crewStoppedAt != null
-                        ? ` • total ${Math.round(((new Date(wo.crewStoppedAt).getTime() - new Date(wo.crewStartedAt).getTime())) / 60000)}m`
-                        : ''}
-                    </td>
-                  </tr>
-                )}
-                {!locationKnown && (
-                  <tr className="border-b border-slate-200 last:border-0 bg-slate-100">
-                    <td colSpan={6} className="px-4 py-3 text-sm text-slate-700 text-center">
-                      {wo.assignedCrew ?? '—'} •
-                      {wo.crewStartedAt != null
-                        ? `started ${new Date(wo.crewStartedAt).toLocaleTimeString()}`
-                        : 'not started'} •
-                      {wo.crewStoppedAt != null
-                        ? `stopped ${new Date(wo.crewStoppedAt).toLocaleTimeString()}`
-                        : ''}
-                      {wo.crewStartedAt != null && wo.crewStoppedAt == null
-                        ? `working ${Math.round((new Date().getTime() - new Date(wo.crewStartedAt).getTime()) / 60000)}m`
-                        : ''}
-                      {wo.crewStartedAt != null && wo.crewStoppedAt != null
-                        ? `for ${Math.round(((new Date(wo.crewStoppedAt).getTime() - new Date(wo.crewStartedAt).getTime())) / 60000)}m total`
-                        : ''
-                      }
+                    <td colSpan={6} className="px-4 py-3 text-sm text-slate-700">
+                      <span className="font-medium text-slate-900">Crew: {wo.assignedCrew ?? 'Unassigned'}</span>
+                      <span className="ml-3 text-slate-600">
+                        {started ? `started ${new Date(wo.crewStartedAt!).toLocaleTimeString()}` : 'not started'}
+                        {stopped ? ` • stopped ${new Date(wo.crewStoppedAt!).toLocaleTimeString()}` : ''}
+                        {started && !stopped
+                          ? ` • working ${minutesBetween(wo.crewStartedAt!, new Date().toISOString())}m`
+                          : ''}
+                        {started && stopped
+                          ? ` • total ${minutesBetween(wo.crewStartedAt!, wo.crewStoppedAt!)}m`
+                          : ''}
+                      </span>
+                      {wo.assignedCrew && (
+                        <span className="ml-3">
+                          {!started && (
+                            <button
+                              type="button"
+                              onClick={() => changeSession(wo.id, 'start')}
+                              disabled={sessionMutation.isLoading}
+                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              Start session
+                            </button>
+                          )}
+                          {started && !stopped && (
+                            <button
+                              type="button"
+                              onClick={() => changeSession(wo.id, 'stop')}
+                              disabled={sessionMutation.isLoading}
+                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              Stop session
+                            </button>
+                          )}
+                        </span>
+                      )}
+                      {sessionMutation.isError && expanded && (
+                        <span className="ml-3 text-xs text-red-700">Could not update that session.</span>
+                      )}
                     </td>
                   </tr>
                 )}

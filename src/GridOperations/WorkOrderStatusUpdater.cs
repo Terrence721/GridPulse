@@ -26,4 +26,30 @@ public sealed class WorkOrderStatusUpdater(GridOperationsDbContext dbContext, Wo
         await dbContext.SaveChangesAsync(cancellationToken);
         return true;
     }
+
+    // Records the field crew's work-session timestamps that the console's expanded row shows.
+    // "start" stamps CrewStartedAt only when the session has no start yet, so a dispatcher who
+    // taps Start twice cannot move the original start time and shorten the recorded duration.
+    // "stop" stamps CrewStoppedAt even when no start was recorded - a crew can turn up mid-job,
+    // and closing the session is still worth knowing about.
+    public async Task<bool> SetSessionAsync(WorkOrder workOrder, string action, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        switch (action?.ToLowerInvariant())
+        {
+            case "start":
+                workOrder.CrewStartedAt ??= now;
+                break;
+            case "stop":
+                workOrder.CrewStoppedAt = now;
+                break;
+            default:
+                return false;
+        }
+
+        workOrder.UpdatedAt = now;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return true;
+    }
 }

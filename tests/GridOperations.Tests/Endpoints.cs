@@ -240,6 +240,106 @@ public class GridOperationsEndpointsTests : IClassFixture<GridOperationsTestWebA
     }
 
     [Fact]
+    public async Task Post_WorkOrderSession_Start_StampSurvivesAGet()
+    {
+        var client = _factory.CreateClient();
+        var created = await (await client.PostAsJsonAsync("/work-orders",
+            new CreateWorkOrderRequest("DownedWire", null, null, "Main St", 116, "Line down", "Crew4"),
+            TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-orders/{created!.Id}/session",
+            new SetWorkOrderSessionRequest("start"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var session = await response.Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+        Assert.NotNull(session!.CrewStartedAt);
+        Assert.Null(session.CrewStoppedAt);
+
+        // The point of the route: the stamp is committed, so a later GET - what the console
+        // refetches after the mutation - shows the session, not just this response.
+        var refetched = await (await client.GetAsync($"/work-orders/{created.Id}", TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+        Assert.Equal(session.CrewStartedAt, refetched!.CrewStartedAt);
+    }
+
+    [Fact]
+    public async Task Post_WorkOrderSession_Stop_AfterStart_RecordsBothEnds()
+    {
+        var client = _factory.CreateClient();
+        var created = await (await client.PostAsJsonAsync("/work-orders",
+            new CreateWorkOrderRequest("TreeOnLine", null, null, "Main St", 118, "Tree on line", "Crew5"),
+            TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+
+        await client.PostAsJsonAsync($"/work-orders/{created!.Id}/session",
+            new SetWorkOrderSessionRequest("start"), TestContext.Current.CancellationToken);
+        var stopped = await (await client.PostAsJsonAsync(
+            $"/work-orders/{created.Id}/session",
+            new SetWorkOrderSessionRequest("stop"),
+            TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(stopped!.CrewStartedAt);
+        Assert.NotNull(stopped.CrewStoppedAt);
+        Assert.True(stopped.CrewStoppedAt > stopped.CrewStartedAt);
+    }
+
+    [Fact]
+    public async Task Post_WorkOrderSession_Start_Twice_KeepsOriginalStartTime()
+    {
+        var client = _factory.CreateClient();
+        var created = await (await client.PostAsJsonAsync("/work-orders",
+            new CreateWorkOrderRequest("DownedWire", null, null, "Main St", 120, "Line down", "Crew6"),
+            TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+
+        var first = await (await client.PostAsJsonAsync($"/work-orders/{created!.Id}/session",
+            new SetWorkOrderSessionRequest("start"), TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+        var second = await (await client.PostAsJsonAsync($"/work-orders/{created.Id}/session",
+            new SetWorkOrderSessionRequest("start"), TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+
+        // A dispatcher double-clicking Start must not slide the start time forward and
+        // shrink the duration the expanded row reports.
+        Assert.Equal(first!.CrewStartedAt, second!.CrewStartedAt);
+    }
+
+    [Fact]
+    public async Task Post_WorkOrderSession_UnknownAction_ReturnsBadRequest()
+    {
+        var client = _factory.CreateClient();
+        var created = await (await client.PostAsJsonAsync("/work-orders",
+            new CreateWorkOrderRequest("DownedWire", null, null, "Main St", 122, "Line down", "Crew7"),
+            TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<WorkOrder>(TestContext.Current.CancellationToken);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-orders/{created!.Id}/session",
+            new SetWorkOrderSessionRequest("pause"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("pause", body);
+    }
+
+    [Fact]
+    public async Task Post_WorkOrderSession_UnknownId_ReturnsNotFound()
+    {
+        var client = _factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-orders/{Guid.NewGuid()}/session",
+            new SetWorkOrderSessionRequest("start"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Get_Outages_ContainsSeededOutage()
     {
         // POST /work-orders creates no Outage rows (the OutageCorrelator/Kafka path
