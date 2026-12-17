@@ -12,11 +12,17 @@ public static class Config
     private static string ConsoleOrigin(IConfiguration configuration) =>
         (configuration["ConsoleClient:Origin"] ?? "http://localhost:5107").TrimEnd('/');
 
+    // The customer dashboard's browser origin, same single-valued reasoning as
+    // ConsoleOrigin: the customer SPA's redirect/post-logout/cors URIs all live on
+    // one origin.
+    private static string CustomerOrigin(IConfiguration configuration) =>
+        (configuration["CustomerClient:Origin"] ?? "http://localhost:5109").TrimEnd('/');
+
     public static IEnumerable<IdentityResource> IdentityResources =>
     [
         new IdentityResources.OpenId(),
         new IdentityResources.Profile(),
-        new("roles", "Dispatcher/Admin role", ["role"]),
+        new("roles", "Dispatcher/Admin/Customer role", ["role"]),
     ];
 
     public static IEnumerable<ApiScope> ApiScopes =>
@@ -31,6 +37,14 @@ public static class Config
                 // nothing to match and rejected every dispatcher request with 403.
                 UserClaims = { "role" }
             },
+            // The customer billing dashboard's own audience: its BFF
+            // (customer-billing-gateway) validates access tokens against this
+            // scope, and the SPA's "customer" role claim rides on it the same
+            // way the console's roles ride on grid-ops-api.
+            new("billing-api", "Customer Billing Dashboard API")
+            {
+                UserClaims = { "role" }
+            },
         ];
 
     // Without an explicit ApiResource, Duende falls back to a single
@@ -38,12 +52,17 @@ public static class Config
     // (confirmed live: a real token's aud was "http://localhost:5105/
     // resources", not "grid-ops-api") - the gateway's JWT bearer config
     // expects the audience to literally be "grid-ops-api", so this
-    // resource has to exist for that check to ever pass.
+    // resource has to exist for that check to ever pass. billing-api
+    // exists for the same reason.
     public static IEnumerable<ApiResource> ApiResources =>
         [
             new("grid-ops-api", "Grid Operations Console API")
             {
                 Scopes = { "grid-ops-api" }
+            },
+            new("billing-api", "Customer Billing Dashboard API")
+            {
+                Scopes = { "billing-api" }
             }
         ];
 
@@ -78,6 +97,30 @@ public static class Config
                 // extends the refresh token's validity as long as it's used within the
                 // window; absolute expiration still applies after SlidingRefreshTokenLifetime
                 // without use. AbsoluteRefreshTokenLifetime is the hard ceiling.
+                RefreshTokenUsage = TokenUsage.OneTimeOnly,
+                AbsoluteRefreshTokenLifetime = 2592000, // 30 days
+                SlidingRefreshTokenLifetime = 2592000, // 30 days (same as absolute for 30-day window)
+            },
+
+            // The customer billing dashboard SPA - same Authorization Code + PKCE
+            // shape as the console client, aimed at its own origin and its own
+            // "billing-api" audience so the dashboard's BFF can validate the token.
+            new()
+            {
+                ClientId = "customer-billing-console",
+                ClientName = "Customer Billing Dashboard",
+
+                AllowedGrantTypes = GrantTypes.Code,
+                RequirePkce = true,
+                RequireClientSecret = false,
+                AllowOfflineAccess = true,
+
+                RedirectUris = { CustomerOrigin(configuration) + "/callback" },
+                PostLogoutRedirectUris = { CustomerOrigin(configuration) + "/" },
+                AllowedCorsOrigins = { CustomerOrigin(configuration) },
+
+                AllowedScopes = { "openid", "profile", "roles", "billing-api", "offline_access" },
+                AccessTokenLifetime = 3600,
                 RefreshTokenUsage = TokenUsage.OneTimeOnly,
                 AbsoluteRefreshTokenLifetime = 2592000, // 30 days
                 SlidingRefreshTokenLifetime = 2592000, // 30 days (same as absolute for 30-day window)

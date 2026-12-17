@@ -119,7 +119,8 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
             "usage-aggregation",
             "billing",
             "grid-operations",
-            "grid-operations-gateway"
+            "grid-operations-gateway",
+            "customer-billing-gateway"
         })
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(HealthCheckTimeoutSeconds));
@@ -130,10 +131,11 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
         }
 
         // ── Wait Ready on services without health checks ────────────────────────
-        // meter-simulator, notification-service, grid-ops-console have no /health,
-        // so we wait for their "Ready" operational state instead. postgres/kafka
-        // report no state at all and are deliberately not waited on. Bounded for the
-        // same reason as the healthy wait above: a resource that never reports Ready
+        // meter-simulator, notification-service, grid-ops-console and
+        // customer-billing-console have no /health, so we wait for their "Ready"
+        // operational state instead. postgres/kafka report no state at all and are
+        // deliberately not waited on. Bounded for the same reason as the healthy
+        // wait above: a resource that never reports Ready
         // (e.g. a WithYarn node app that fails to install or start under DCP) must
         // fail with a diagnostic naming it, not hang the fixture — and therefore the
         // whole CI step — until the step's 60-minute timeout.
@@ -141,7 +143,8 @@ public sealed class AppHostAppFixture : IAsyncLifetime, IAsyncDisposable
         {
             "meter-simulator",
             "notification-service",
-            "grid-ops-console"
+            "grid-ops-console",
+            "customer-billing-console"
         })
         {
             await WaitForWithinAsync(

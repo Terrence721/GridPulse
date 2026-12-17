@@ -22,6 +22,7 @@ ENV VITE_GATEWAY_URL=$VITE_GATEWAY_URL \
 # against dependency changes only.
 COPY package.json yarn.lock .yarnrc.yml ./
 COPY src/grid-ops-console/package.json ./src/grid-ops-console/
+COPY src/customer-billing-console/package.json ./src/customer-billing-console/
 COPY src/notification-service/package.json ./src/notification-service/
 COPY e2e/package.json ./e2e/
 

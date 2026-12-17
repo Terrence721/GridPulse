@@ -51,6 +51,18 @@ jobs:
       matrix:
         # One entry per service that has a Dockerfile (src/<Dir>). image-name is the
         # GHCR package (lowercase; repo names must be), service-dir the build context.
+        #
+        # build-args is a fixed matrix default: the Node console images bake VITE_*
+        # in at build time, while the .NET and notification images declare no build
+        # args at all, so the shared set is harmless to them (buildx ignores args a
+        # Dockerfile doesn't declare). An include entry that needs a different set
+        # overrides the default; customer-billing-console's points VITE_GATEWAY_URL at
+        # its own gateway's host port (5108, not the grid-ops gateway's 5106).
+        build-args:
+          - |
+            VITE_GATEWAY_URL=http://localhost:5106
+            VITE_IDENTITY_URL=http://localhost:5105
+            VITE_CONSOLE_ORIGIN=http://localhost:5107
         include:
           - service: identity
             service-dir: Identity
@@ -70,6 +82,9 @@ jobs:
           - service: grid-operations-gateway
             service-dir: GridOperationsGateway
             image-name: gridpulse-grid-operations-gateway
+          - service: customer-billing-gateway
+            service-dir: CustomerBillingGateway
+            image-name: gridpulse-customer-billing-gateway
           - service: meter-simulator
             service-dir: MeterSimulator
             image-name: gridpulse-meter-simulator
@@ -79,6 +94,15 @@ jobs:
           - service: grid-ops-console
             service-dir: grid-ops-console
             image-name: gridpulse-grid-ops-console
+          - service: customer-billing-console
+            service-dir: customer-billing-console
+            image-name: gridpulse-customer-billing-console
+            # Overrides the matrix default: the customer SPA's built-in gateway
+            # origin is its BFF's host port (5108), not the grid-ops gateway's.
+            build-args: |
+              VITE_GATEWAY_URL=http://localhost:5108
+              VITE_IDENTITY_URL=http://localhost:5105
+              VITE_CUSTOMER_ORIGIN=http://localhost:5109
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -100,12 +124,10 @@ jobs:
         with:
           context: .
           file: src/${{ matrix.service-dir }}/Dockerfile
-          # The Node images bake VITE_* in at build time; the .NET images ignore args
-          # they don't declare, so one shared args set is safe across the matrix.
-          build-args: |
-            VITE_GATEWAY_URL=http://localhost:5106
-            VITE_IDENTITY_URL=http://localhost:5105
-            VITE_CONSOLE_ORIGIN=http://localhost:5107
+          # The fixed default (see strategy.matrix above) covers the grid-ops
+          # console; services that need different args carry them in their own
+          # include entry, which replaces the default.
+          build-args: ${{ matrix.build-args }}
           push: true
           tags: |
             ${{ env.IMAGE_REGISTRY }}/${{ matrix.image-name }}:${{ env.IMAGE_TAG }}
@@ -152,6 +174,7 @@ jobs:
           M2M_CLIENT_SECRET=$(gen)
           WEBHOOK_SIGNING_SECRET=$(gen)
           CONSOLE_ORIGIN=http://localhost:5107
+          CUSTOMER_ORIGIN=http://localhost:5109
           NOTIFICATION_WEBHOOK_URL=http://localhost:9999/webhook
           NOTIFICATION_WEBHOOK_ALLOWED_HOSTS=localhost;127.0.0.1;host.docker.internal
           EOF
@@ -176,17 +199,19 @@ jobs:
             billing:                 { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-billing:${IMAGE_TAG}" }
             grid-operations:         { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-operations:${IMAGE_TAG}" }
             grid-operations-gateway: { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-operations-gateway:${IMAGE_TAG}" }
+            customer-billing-gateway: { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-customer-billing-gateway:${IMAGE_TAG}" }
             meter-simulator:         { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-meter-simulator:${IMAGE_TAG}" }
             notification-service:    { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-notification-service:${IMAGE_TAG}" }
             grid-ops-console:        { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-ops-console:${IMAGE_TAG}" }
+            customer-billing-console: { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-customer-billing-console:${IMAGE_TAG}" }
           EOF
           docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring up -d --wait
 
       - name: Post-deploy smoke — hit each service's /health
         # Each service publishes to a host port (docker-compose.yml `ports:`). The
         # .NET services gate /health on Staging (compose runs ASPNETCORE_ENVIRONMENT=Staging),
-        # notification-service serves /health on 8080, and the console SPA answers on
-        # :5107. Fail fast on the first red so the log points at the culprit.
+        # notification-service serves /health on 8080, and the two console SPAs answer on
+        # :5107 and :5109. Fail fast on the first red so the log points at the culprit.
         run: |
           set -euo pipefail
           probe() { # url label
@@ -204,8 +229,10 @@ jobs:
           probe http://localhost:5102/health  billing
           probe http://localhost:5104/health  grid-operations
           probe http://localhost:5106/health  grid-operations-gateway
+          probe http://localhost:5108/health  customer-billing-gateway
           probe http://localhost:8080/health  notification-service
           probe http://localhost:5107/        grid-ops-console
+          probe http://localhost:5109/        customer-billing-console
           echo "All service /health probes returned 200."
 
       - name: Show collector logs on failure

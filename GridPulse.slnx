@@ -9,6 +9,9 @@
   <Folder Name="/src/Billing/">
     <Project Path="src/Billing/GridPulse.Billing.csproj" />
   </Folder>
+  <Folder Name="/src/CustomerBillingGateway/">
+    <Project Path="src/CustomerBillingGateway/GridPulse.CustomerBillingGateway.csproj" />
+  </Folder>
   <Folder Name="/src/GridOperations/">
     <Project Path="src/GridOperations/GridPulse.GridOperations.csproj" />
   </Folder>
@@ -30,7 +33,9 @@
   <Folder Name="/src/UsageAggregation/">
     <Project Path="src/UsageAggregation/GridPulse.UsageAggregation.csproj" />
   </Folder>
-  <Folder Name="/tests/" />
+  <Folder Name="/tests/CustomerBillingGateway.Tests/">
+    <Project Path="tests/CustomerBillingGateway.Tests/GridPulse.CustomerBillingGateway.Tests.csproj" />
+  </Folder>
   <Folder Name="/tests/AccountCustomer.Tests/">
     <Project Path="tests/AccountCustomer.Tests/GridPulse.AccountCustomer.Tests.csproj" />
   </Folder>

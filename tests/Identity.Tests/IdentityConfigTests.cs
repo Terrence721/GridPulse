@@ -25,18 +25,18 @@ public sealed class IdentityConfigTests
     }
 
     [Fact]
-    public void Clients_SecretConfigured_ReturnsTheConsoleAndSmokeClients()
+    public void Clients_SecretConfigured_ReturnsTheConsoleCustomerAndSmokeClients()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["SmokeTestClient:Secret"] = ProbeSecret })
             .Build();
 
         var clients = Config.Clients(configuration).ToList();
-        Assert.Equal(2, clients.Count);
+        Assert.Equal(3, clients.Count);
     }
 
-    // M2MClient:Secret is optional: a configuration without it keeps exactly today's two-client set
-    // (the test hosts and standalone launches depend on that), so this pins the "absent" branch.
+    // M2MClient:Secret is optional: a configuration without it keeps exactly today's three-client
+    // set (the test hosts and standalone launches depend on that), so this pins the "absent" branch.
     [Fact]
     public void Clients_M2MSecretMissing_OmitsTheM2MClient()
     {
@@ -45,12 +45,12 @@ public sealed class IdentityConfigTests
             .Build();
 
         var clients = Config.Clients(configuration).ToList();
-        Assert.Equal(2, clients.Count);
+        Assert.Equal(3, clients.Count);
         Assert.DoesNotContain(clients, c => c.ClientId == "grid-ops-m2m");
     }
 
     [Fact]
-    public void Clients_BothSecretsConfigured_ReturnsTheM2MClientAsTheThird()
+    public void Clients_BothSecretsConfigured_ReturnsTheM2MClientAsTheFourth()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -61,7 +61,7 @@ public sealed class IdentityConfigTests
             .Build();
 
         var clients = Config.Clients(configuration).ToList();
-        Assert.Equal(3, clients.Count);
+        Assert.Equal(4, clients.Count);
         Assert.Contains(clients, c => c.ClientId == "grid-ops-m2m");
     }
 
@@ -132,6 +132,62 @@ public sealed class IdentityConfigTests
         Assert.Equal(["https://console.example.com/callback"], client.RedirectUris.ToArray());
         Assert.Equal(["https://console.example.com/"], client.PostLogoutRedirectUris.ToArray());
         Assert.Equal(["https://console.example.com"], client.AllowedCorsOrigins.ToArray());
+    }
+
+    [Fact]
+    public void CustomerClient_IsPkceCodeGrantWithTheCustomerCorsAndScopes()
+    {
+        var client = Config.Clients(ConfigurationWithSecret()).Single(c => c.ClientId == "customer-billing-console");
+
+        Assert.Equal(["authorization_code"], client.AllowedGrantTypes.ToArray());
+        Assert.True(client.RequirePkce);
+        Assert.False(client.RequireClientSecret);
+        Assert.True(client.AllowOfflineAccess);
+        Assert.Empty(client.ClientSecrets);
+
+        // Absent CustomerClient:Origin, the committed localhost:5109 default is what test hosts
+        // and standalone launches rely on.
+        Assert.Equal(["http://localhost:5109/callback"], client.RedirectUris.ToArray());
+        Assert.Equal(["http://localhost:5109/"], client.PostLogoutRedirectUris.ToArray());
+        Assert.Equal(["http://localhost:5109"], client.AllowedCorsOrigins.ToArray());
+
+        Assert.Equal(
+            ["billing-api", "offline_access", "openid", "profile", "roles"],
+            client.AllowedScopes.OrderBy(s => s).ToArray());
+
+        Assert.Equal(3600, client.AccessTokenLifetime);
+    }
+
+    [Fact]
+    public void CustomerClient_OriginConfigured_OverridesTheDefaultLocalhostPair()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SmokeTestClient:Secret"] = ProbeSecret,
+                ["CustomerClient:Origin"] = "https://billing.example.com/",
+            })
+            .Build();
+
+        var client = Config.Clients(configuration).Single(c => c.ClientId == "customer-billing-console");
+
+        Assert.Equal(["https://billing.example.com/callback"], client.RedirectUris.ToArray());
+        Assert.Equal(["https://billing.example.com/"], client.PostLogoutRedirectUris.ToArray());
+        Assert.Equal(["https://billing.example.com"], client.AllowedCorsOrigins.ToArray());
+    }
+
+    [Fact]
+    public void ApiScope_BillingApi_ExposesTheRoleClaimOnAccessTokens()
+    {
+        var scope = Assert.Single(Config.ApiScopes, s => s.Name == "billing-api");
+        Assert.Contains("role", scope.UserClaims);
+    }
+
+    [Fact]
+    public void ApiResource_BillingApi_SetsTheAudienceTheCustomerGatewayValidates()
+    {
+        var resource = Assert.Single(Config.ApiResources, r => r.Name == "billing-api");
+        Assert.Contains("billing-api", resource.Scopes);
     }
 
     [Fact]

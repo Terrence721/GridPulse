@@ -245,10 +245,10 @@ public sealed class ConsoleFlowTests
         Assert.Equal("http://localhost/connect/introspect", discovery.GetProperty("introspection_endpoint").GetString());
 
         var scopes = discovery.GetProperty("scopes_supported");
-        Assert.Equal(5, scopes.GetArrayLength());
+        Assert.Equal(6, scopes.GetArrayLength());
         Assert.True(scopes.EnumerateArray().All(e => new[]
         {
-            "openid", "profile", "roles", "grid-ops-api", "offline_access",
+            "openid", "profile", "roles", "grid-ops-api", "billing-api", "offline_access",
         }.Contains(e.GetString())));
 
         Assert.True(JointlyContains(discovery.GetProperty("grant_types_supported"), "authorization_code", "client_credentials", "refresh_token"));

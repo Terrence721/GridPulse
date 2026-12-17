@@ -14,6 +14,7 @@ WORKDIR /app
 COPY package.json yarn.lock .yarnrc.yml ./
 COPY src/notification-service/package.json ./src/notification-service/
 COPY src/grid-ops-console/package.json ./src/grid-ops-console/
+COPY src/customer-billing-console/package.json ./src/customer-billing-console/
 COPY e2e/package.json ./e2e/
 RUN corepack enable && \
     corepack prepare yarn@4.18.0 --activate && \
@@ -36,6 +37,7 @@ WORKDIR /app
 COPY --from=build /app/package.json /app/yarn.lock /app/.yarnrc.yml ./
 COPY --from=build /app/src/notification-service/package.json ./src/notification-service/
 COPY --from=build /app/src/grid-ops-console/package.json ./src/grid-ops-console/
+COPY --from=build /app/src/customer-billing-console/package.json ./src/customer-billing-console/
 COPY --from=build /app/e2e/package.json ./e2e/
 RUN corepack enable && \
     corepack prepare yarn@4.18.0 --activate && \

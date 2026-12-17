@@ -140,6 +140,7 @@ services:
       - SmokeTestClient__Secret=${IDENTITY_SMOKE_TEST_CLIENT_SECRET:?IDENTITY_SMOKE_TEST_CLIENT_SECRET must be set to a real secret in .env - the committed placeholder value is refused by Identity outside Development}
       - M2MClient__Secret=${M2M_CLIENT_SECRET:?M2M_CLIENT_SECRET must be set to a real secret in .env - a deployment that does not use the grid-ops-m2m client should delete this line instead}
       - ConsoleClient__Origin=${CONSOLE_ORIGIN:-http://localhost:5107}
+      - CustomerClient__Origin=${CUSTOMER_ORIGIN:-http://localhost:5109}
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
     ports:
       - "5105:80"
@@ -327,6 +328,44 @@ services:
     networks:
       - gridpulse-network
 
+  customer-billing-gateway:
+    build:
+      context: .
+      dockerfile: src/CustomerBillingGateway/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Staging
+      - ConnectionStrings__kafka=kafka:9092
+      - services__schema-registry__http__0=http://schema-registry:8081
+      - services__identity__http__0=http://identity
+      - services__identity__https__0=http://localhost:5105
+      - M2MClient__Secret=${M2M_CLIENT_SECRET:?M2M_CLIENT_SECRET must be set to a real secret in .env - a deployment that does not use the grid-ops-m2m client should delete this line instead}
+      - CustomerBillingGateway__AllowedCorsOrigins__0=${CUSTOMER_ORIGIN:-http://localhost:5109}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+    ports:
+      - "5108:80"
+    restart: unless-stopped
+    healthcheck: *dotnet-healthcheck
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+    depends_on:
+      billing:
+        condition: service_healthy
+      usage-aggregation:
+        condition: service_healthy
+      account-customer:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
   meter-simulator:
     build:
       context: .
@@ -427,6 +466,37 @@ services:
           memory: 512M
     depends_on:
       grid-operations-gateway:
+        condition: service_healthy
+    networks:
+      - gridpulse-network
+
+  customer-billing-console:
+    build:
+      context: .
+      dockerfile: src/customer-billing-console/Dockerfile
+      args:
+        VITE_GATEWAY_URL: http://localhost:5108
+        VITE_IDENTITY_URL: http://localhost:5105
+        VITE_CUSTOMER_ORIGIN: ${CUSTOMER_ORIGIN:-http://localhost:5109}
+    ports:
+      - "5109:80"
+    restart: unless-stopped
+    healthcheck:
+      # nginx:alpine ships wget. The SPA has no /health route - every non-asset
+      # path falls through to index.html with a 200 - so the probe greps the
+      # HTML back, which a bare connect-or-spider check would miss.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+    depends_on:
+      customer-billing-gateway:
         condition: service_healthy
     networks:
       - gridpulse-network
