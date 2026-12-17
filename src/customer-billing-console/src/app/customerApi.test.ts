@@ -165,6 +165,85 @@ describe('customerApi and store', () => {
     expect(getRecordedRequest(fetchMock, 1).url).toBe('https://gateway.test/api/customer/usage/acc-2')
   })
 
+  it('builds URLs for the meter, invoice, usage-summary and profile endpoints', async () => {
+    const fetchMock = mockJsonFetch({})
+    vi.stubGlobal('fetch', fetchMock)
+
+    await store.dispatch(customerEndpoints.getMeter.initiate('mtr-5'))
+    await store.dispatch(customerEndpoints.getInvoices.initiate('acc-3'))
+    await store.dispatch(customerEndpoints.getInvoice.initiate({ accountId: 'acc-3', id: 'inv-9' }))
+    await store.dispatch(customerEndpoints.getUsageSummary.initiate('acc-3'))
+    await store.dispatch(customerEndpoints.getMe.initiate())
+
+    expect(fetchMock.mock.calls.map((call) => urlOf(call[0]))).toEqual([
+      'https://gateway.test/api/customer/meters/mtr-5',
+      'https://gateway.test/api/customer/invoices/acc-3',
+      'https://gateway.test/api/customer/invoices/acc-3/inv-9',
+      'https://gateway.test/api/customer/usage/acc-3/summary',
+      'https://gateway.test/api/me',
+    ])
+  })
+
+  it('keeps a partial usage range when only from or only to is given', async () => {
+    const fetchMock = mockJsonFetch([])
+    vi.stubGlobal('fetch', fetchMock)
+
+    await store.dispatch(customerEndpoints.getUsage.initiate({ accountId: 'acc-3', from: '2026-06-01' }))
+    expect(getRecordedRequest(fetchMock, 0).url).toBe(
+      'https://gateway.test/api/customer/usage/acc-3?from=2026-06-01',
+    )
+
+    await store.dispatch(customerEndpoints.getUsage.initiate({ accountId: 'acc-4', to: '2026-06-30' }))
+    expect(getRecordedRequest(fetchMock, 1).url).toBe(
+      'https://gateway.test/api/customer/usage/acc-4?to=2026-06-30',
+    )
+  })
+
+  it('treats unparsable stored OIDC JSON as no session', async () => {
+    sessionStorage.setItem(storageKey, 'not-json')
+
+    const fetchMock = mockJsonFetch([])
+    vi.stubGlobal('fetch', fetchMock)
+
+    await store.dispatch(customerEndpoints.getAccounts.initiate())
+
+    expect(getRecordedRequest(fetchMock).headers.get('Authorization')).toBeNull()
+  })
+
+  it('renews on a 401 that arrives as a PARSING_ERROR', async () => {
+    sessionStorage.setItem(storageKey, storageObj())
+
+    let gatewayAttempts = 0
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = urlOf(input)
+
+      if (url.startsWith('https://gateway.test/')) {
+        gatewayAttempts += 1
+        // A plain-text 401 body: RTK reports PARSING_ERROR with originalStatus 401
+        return gatewayAttempts === 1
+          ? new Response('unauthorized', { status: 401 })
+          : jsonResponse([])
+      }
+      if (url.includes('/.well-known/openid-configuration')) {
+        return jsonResponse(discoveryMetadata)
+      }
+      if (url.includes('/connect/token')) {
+        return jsonResponse({ access_token: RENEWED_TOKEN, token_type: 'Bearer', expires_in: 3600 })
+      }
+      if (url.includes('/connect/userinfo')) {
+        return jsonResponse({ sub: 'user-1' })
+      }
+
+      return jsonResponse({ error: 'unexpected' }, 500)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await store.dispatch(customerEndpoints.getAccounts.initiate())
+
+    expect(result.data).toEqual([])
+    expect(gatewayAttempts).toBe(2)
+  })
+
   it('renews token on 401 and retries once when refresh produces a new token', async () => {
     sessionStorage.setItem(storageKey, storageObj())
 
