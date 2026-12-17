@@ -208,6 +208,10 @@ jobs:
           probe http://localhost:5107/        grid-ops-console
           echo "All service /health probes returned 200."
 
+      - name: Show collector logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring logs --no-color otel-collector || true
+
       - name: Tear down the stack
         if: always()
         run: docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring down -v --remove-orphans || true
