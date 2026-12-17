@@ -1,0 +1,52 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "error-rates",
+    "title": "Error Rates",
+    "timezone": "browser",
+    "tags": ["gridpulse", "errors", "rate"],
+    "panels": [
+      {
+        "type": "stat",
+        "title": "Billing Error Rate",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "rate(gridpulse_billing_errors_total[1m])",
+            "legendFormat": "billing"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Usage Aggregation Error Rate",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "rate(gridpulse_usage_aggregation_errors_total[1m])",
+            "legendFormat": "usage-aggregation"
+          }
+        ],
+        "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Grid Operations Error Rate",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "rate(gridpulse_grid_operations_errors_total[1m])",
+            "legendFormat": "grid-operations"
+          }
+        ],
+        "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 }
+      }
+    ],
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "15s"
+  },
+  "folder": "",
+  "overwrite": false
+}

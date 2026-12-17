@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Confluent.Kafka;
 using GridPulse.GridOperationsGateway.Avro;
 using GridPulse.GridOperationsGateway.Hubs;
@@ -12,6 +13,10 @@ public sealed class AnomalyRelayConsumer(
     IDeadLetterProducer deadLetterProducer,
     ILogger<AnomalyRelayConsumer> logger) : BackgroundService
 {
+    private static readonly Meter _meter = new Meter("gridpulse-anomaly-relay-consumer");
+    private static readonly Counter<long> _messagesProcessedCounter = _meter.CreateCounter<long>("gridpulse_anomaly_relay_messages_processed_total", description: "Total anomaly relay messages successfully relayed");
+    private static readonly Counter<long> _messagesFailedCounter = _meter.CreateCounter<long>("gridpulse_anomaly_relay_messages_failed_total", description: "Total anomaly relay messages failed to relay");
+    private static readonly Counter<long> _messagesSkippedCounter = _meter.CreateCounter<long>("gridpulse_anomaly_relay_messages_skipped_total", description: "Total anomaly relay messages skipped (no payload, etc.)");
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         consumer.Subscribe("usage.anomaly.detected");
@@ -61,6 +66,7 @@ public sealed class AnomalyRelayConsumer(
 
             if (anomaly is null)
             {
+                _messagesSkippedCounter.Add(1);
                 logger.LogWarning("Skipping anomaly relay message with no payload");
                 continue;
             }
@@ -74,9 +80,11 @@ public sealed class AnomalyRelayConsumer(
                     lastSeenAt = DateTimeOffset.FromUnixTimeMilliseconds(anomaly.LastSeenAtUnixMilliseconds),
                     receivedAt = DateTimeOffset.UtcNow
                 }, stoppingToken);
+                _messagesProcessedCounter.Add(1);
             }
             catch (Exception ex)
             {
+                _messagesFailedCounter.Add(1);
                 logger.LogWarning(ex, "Failed to relay usage anomaly for meter {MeterId}", anomaly.MeterId);
             }
         }

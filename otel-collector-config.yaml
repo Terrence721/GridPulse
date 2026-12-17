@@ -36,15 +36,17 @@ exporters:
     namespace: "gridpulse"
     const_labels:
       env: "dev"
-  logging:
-    loglevel: info
+  jaeger:
+    endpoint: "jaeger:14250"
+    tls:
+      insecure: true
 
 service:
   pipelines:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [logging]
+      exporters: [jaeger, logging]
     metrics:
       receivers: [otlp]
       processors: [batch]

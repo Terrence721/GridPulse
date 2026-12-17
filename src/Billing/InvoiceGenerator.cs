@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -9,8 +11,11 @@ public sealed class InvoiceGenerator(
     IOptions<BillingOptions> billingOptions,
     IBillingInvoiceGeneratedPublisher publisher)
 {
+    private static readonly Meter _meter = new Meter("gridpulse-invoice-generator");
+    private static readonly Histogram<double> _generationLatencyHistogram = _meter.CreateHistogram<double>("gridpulse_invoice_generation_duration_seconds", description: "Duration of invoice generation in seconds", unit: "s");
     public async Task<Invoice> GenerateAsync(string accountId, DateTimeOffset periodStart, DateTimeOffset periodEnd, double totalKwh, CancellationToken cancellationToken)
     {
+        var generationStart = Stopwatch.GetTimestamp();
         var ratePlanType = billingOptions.Value.DefaultRatePlanType;
         var ratePlan = CreateRatePlan(ratePlanType, ratePlanOptions.Value);
         var hourlyUsage = new List<HourlyUsageSnapshot> { new(accountId, periodStart, periodEnd, totalKwh) };
@@ -39,6 +44,9 @@ public sealed class InvoiceGenerator(
         invoice.DueDate = invoice.GeneratedAt.AddDays(billingOptions.Value.PaymentTermsDays);
 
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        var generationDuration = Stopwatch.GetElapsedTime(generationStart).TotalSeconds;
+        _generationLatencyHistogram.Record(generationDuration);
 
         await publisher.PublishAsync(invoice, cancellationToken);
 

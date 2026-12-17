@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Json;
 using Confluent.Kafka;
@@ -13,6 +14,10 @@ public sealed class UsageAnomalyConsumer(
     IDeadLetterProducer deadLetterProducer,
     ILogger<UsageAnomalyConsumer> logger) : BackgroundService
 {
+    private static readonly Meter _meter = new Meter("gridpulse-usage-anomaly-consumer");
+    private static readonly Counter<long> _messagesProcessedCounter = _meter.CreateCounter<long>("gridpulse_usage_anomaly_messages_processed_total", description: "Total usage anomaly messages successfully processed");
+    private static readonly Counter<long> _messagesFailedCounter = _meter.CreateCounter<long>("gridpulse_usage_anomaly_messages_failed_total", description: "Total usage anomaly messages failed to process after retries");
+    private static readonly Counter<long> _messagesSkippedCounter = _meter.CreateCounter<long>("gridpulse_usage_anomaly_messages_skipped_total", description: "Total usage anomaly messages skipped (no payload, unknown meter, etc.)");
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         consumer.Subscribe("usage.anomaly.detected");
@@ -65,11 +70,13 @@ public sealed class UsageAnomalyConsumer(
             if (anomaly is null)
             {
                 logger.LogWarning("Skipping usage anomaly message with no payload");
+                _messagesSkippedCounter.Add(1);
                 continue;
             }
 
             try
             {
+                _messagesProcessedCounter.Add(1);
                 var httpClient = httpClientFactory.CreateClient("account-customer");
                 MeterLookupResponse? meter;
 

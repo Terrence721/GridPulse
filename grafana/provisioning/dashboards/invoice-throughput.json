@@ -1,0 +1,52 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "invoice-throughput",
+    "title": "Invoice Generation Throughput",
+    "timezone": "browser",
+    "tags": ["gridpulse", "billing", "invoice", "throughput"],
+    "panels": [
+      {
+        "type": "stat",
+        "title": "Billing Invoice Rate (per minute)",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "rate(gridpulse_billing_invoices_total[1m])",
+            "legendFormat": "invoices per minute"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Avg Invoice Generation Latency",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.5, sum(rate(gridpulse_billing_invoice_duration_seconds_bucket[5m])) by (le)",
+            "legendFormat": "p50 latency"
+          }
+        ],
+        "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Invoice Generation p95 Latency",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(gridpulse_billing_invoice_duration_seconds_bucket[5m])) by (le)",
+            "legendFormat": "p95 latency"
+          }
+        ],
+        "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 }
+      }
+    ],
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "15s"
+  },
+  "folder": "",
+  "overwrite": false
+}

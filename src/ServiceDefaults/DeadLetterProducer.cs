@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -33,6 +34,8 @@ public sealed class DeadLetterProducer : IDeadLetterProducer
 
     private readonly IProducer<Null, byte[]> _producer;
     private readonly ILogger<DeadLetterProducer> _logger;
+    private static readonly Meter _meter = new Meter("gridpulse-dead-letter-producer");
+    private static readonly Counter<long> _routedCounter = _meter.CreateCounter<long>("gridpulse_deadletter_routed_total", description: "Total records routed to dead-letter queue");
 
     public DeadLetterProducer(IProducer<Null, byte[]> producer, ILogger<DeadLetterProducer> logger)
     {
@@ -69,6 +72,7 @@ public sealed class DeadLetterProducer : IDeadLetterProducer
             // what Serializers.Null is for - a `Key = null` initializer would be a null literal
             // assigned to the non-nullable Null type.
             await _producer.ProduceAsync(dlqTopic, new Message<Null, byte[]> { Value = payload, Headers = headers }, ct);
+            _routedCounter.Add(1);
             _logger.LogInformation("Routed undecodable record from {OriginalTopic} {Partition}@{Offset} to {DlqTopic}",
                 originalTopic, partition, offset, dlqTopic);
         }
