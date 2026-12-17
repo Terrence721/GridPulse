@@ -4,6 +4,7 @@
   "workspaces": [
     "src/notification-service",
     "src/grid-ops-console",
+    "src/customer-billing-console",
     "e2e"
   ],
   "resolutions": {

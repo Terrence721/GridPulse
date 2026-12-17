@@ -104,6 +104,11 @@ var m2mClientSecret = builder.AddParameter("m2m-client-secret", () => SecretPlac
 // The console's host-visible origin (what the browser uses). Overridable via
 // `--params-file` or the CONSOLE_ORIGIN env var; defaults to the Aspire dev port.
 var consoleOrigin = builder.AddParameter("console-origin", () => "http://localhost:5107");
+// The customer console's host-visible origin, same pattern as consoleOrigin: overridable
+// via --params-file or the CUSTOMER_ORIGIN env var; defaults to the Aspire dev port. Both
+// the Identity customer client's registered origins and the BFF's CORS allow-list come
+// from this one parameter, so the pair can't drift apart.
+var customerOrigin = builder.AddParameter("customer-origin", () => "http://localhost:5109");
 // Webhook hardening (audit item 8a). The signing secret follows the same placeholder pattern as
 // the four above: a committed dev-only fallback, overridable through user-secrets/--params-file/an
 // environment variable, that the service itself refuses outside Development. The allowlist is the
@@ -123,7 +128,10 @@ var identity = builder.AddDotnetProject("identity", "../Identity/GridPulse.Ident
     // Identity (Config.Clients reads ConsoleClient:Origin), so Aspire keeps the
     // Identity side aligned with the origin the browser actually loads the
     // console from instead of the committed http://localhost:5107 literal.
-    .WithEnvironment("ConsoleClient__Origin", consoleOrigin);
+    .WithEnvironment("ConsoleClient__Origin", consoleOrigin)
+    // The customer-billing-console OIDC client's registered RedirectUris/PostLogoutRedirectUris
+    // and CORS origins follow the same pattern from CustomerClient:Origin (Config.Customers).
+    .WithEnvironment("CustomerClient__Origin", customerOrigin);
 
 var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
     .WithReference(accountsDb)
@@ -138,7 +146,7 @@ var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCu
 
 // Dotnet project resources are launched as processes, not containers, so Aspire's
 // container-only resource-limit API is not valid for this project.
-builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
+var usageAggregation = builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
     .WithReference(gridpulseDb)
     .WaitFor(gridpulseDb)
     .WithReference(kafka)
@@ -149,7 +157,7 @@ builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.Usa
     .WaitFor(identity)
     .WithHttpHealthCheck(path: "/health", endpointName: "http");
 
-builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj")
+var billing = builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj")
     .WithReference(gridpulseDb)
     .WaitFor(gridpulseDb)
     .WithReference(kafka)
@@ -209,6 +217,33 @@ var gridOperationsGateway = builder.AddDotnetProject("grid-operations-gateway", 
     // serves the console from another origin configures it once, at the AppHost.
     .WithEnvironment("GridOperationsGateway__AllowedCorsOrigins__0", consoleOrigin);
 
+// Phase 4b: the customer billing gateway fronts Billing, UsageAggregation and
+// AccountCustomer for the customer-billing-console, the way grid-operations-gateway
+// fronts GridOperations. Its typed HttpClients resolve the DCP resource host names
+// (http://billing, ...) the same way the other gateway's do, so the references above
+// (a) start the backends first and (b) keep the DCP network aliases in place.
+var customerBillingGateway = builder.AddDotnetProject("customer-billing-gateway", "../CustomerBillingGateway/GridPulse.CustomerBillingGateway.csproj")
+    .WithReference(billing)
+    .WaitFor(billing)
+    .WithReference(usageAggregation)
+    .WaitFor(usageAggregation)
+    .WithReference(accountCustomer)
+    .WaitFor(accountCustomer)
+    .WithReference(identity)
+    .WaitFor(identity)
+    .WithReference(kafka)
+    .WaitFor(kafka)
+    .WithReference(schemaRegistry.GetEndpoint("http"))
+    .WaitFor(schemaRegistry)
+    .WithHttpEndpoint(port: 5108, targetPort: 5108, isProxied: false)
+    .WithHttpHealthCheck(path: "/health", endpointName: "http")
+    .WithEnvironment("M2MClient__Secret", m2mClientSecret)
+    .WithEnvironment("services__identity__http__0", "http://localhost:5000")
+    .WithEnvironment("services__identity__https__0", "https://localhost:5001")
+    // The gateway's CORS allow-list is the same customer origin Identity trusts,
+    // injected here instead of relying on the committed appsettings.json entry.
+    .WithEnvironment("CustomerBillingGateway__AllowedCorsOrigins__0", customerOrigin);
+
 builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSimulator.csproj")
     .WithReference(kafka)
     .WaitFor(kafka)
@@ -260,6 +295,20 @@ builder.AddViteApp("grid-ops-console", "../grid-ops-console")
     .WithEnvironment("VITE_CONSOLE_ORIGIN", consoleOrigin)
     .WithReference(gridOperationsGateway)
     .WaitFor(gridOperationsGateway);
+
+// Phase 4b: the customer console, the same pair as grid-ops-console but for the
+// billing side. It loads against the customer billing gateway on 5108 and signs in
+// to the same Identity instance with its own OIDC client.
+builder.AddViteApp("customer-billing-console", "../customer-billing-console")
+    .WithYarn()
+    .WithHttpEndpoint(port: 5109, targetPort: 5109, isProxied: false)
+    .WithEnvironment("VITE_GATEWAY_URL", customerBillingGateway.GetEndpoint("http"))
+    .WithEnvironment("VITE_IDENTITY_URL", identity.GetEndpoint("https"))
+    // Same single-parameter sourcing as VITE_CONSOLE_ORIGIN above, so the SPA's own
+    // redirect_uri and the Identity customer client's registered origins agree.
+    .WithEnvironment("VITE_CUSTOMER_ORIGIN", customerOrigin)
+    .WithReference(customerBillingGateway)
+    .WaitFor(customerBillingGateway);
 
 var appHostDirectory = builder.AppHostDirectory;
 var app = builder.Build();

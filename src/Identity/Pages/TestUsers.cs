@@ -16,6 +16,8 @@ namespace GridPulse.Identity;
 // is gated on that username directly, since custom TestUser claims (a
 // role claim included) never reach the local login cookie - only
 // sub/name/idp/amr/auth_time do, confirmed live.
+// The 7th account, "aisha.morrison", carries the "customer" role -
+// the customer billing dashboard persona (Phase 4b).
 public static class TestUsers
 {
     public static List<TestUser> Users =>
@@ -105,6 +107,21 @@ public static class TestUsers
                     new Claim(JwtClaimTypes.Email, "casey.brennan@gridpulse.demo"),
                     new Claim(JwtClaimTypes.EmailVerified, "true", ClaimValueTypes.Boolean),
                     new Claim(JwtClaimTypes.Role, "admin"),
+                }
+            },
+            new TestUser
+            {
+                SubjectId = "7",
+                Username = "aisha.morrison",
+                Password = "CustomerDemo!1",
+                Claims =
+                {
+                    new Claim(JwtClaimTypes.Name, "Aisha Morrison"),
+                    new Claim(JwtClaimTypes.GivenName, "Aisha"),
+                    new Claim(JwtClaimTypes.FamilyName, "Morrison"),
+                    new Claim(JwtClaimTypes.Email, "aisha.morrison@gridpulse.demo"),
+                    new Claim(JwtClaimTypes.EmailVerified, "true", ClaimValueTypes.Boolean),
+                    new Claim(JwtClaimTypes.Role, "customer"),
                 }
             }
         ];
