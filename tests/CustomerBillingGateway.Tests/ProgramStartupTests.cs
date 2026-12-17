@@ -1,0 +1,293 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Hosting;
+
+namespace GridPulse.CustomerBillingGateway.Tests;
+
+/// <summary>
+/// The BFF's Program.cs startup gates, run end to end by launching the built application dll rather than by
+/// rebuilding its wiring in a test host. Each scenario is its own process, because a gate is only observable
+/// as the value the process ends with, and only with exactly the configuration that scenario means to
+/// describe. A WebApplicationFactory host cannot show any of this - it never calls the exit-returning Main().
+///
+/// Program.cs fails in three different places, and the exit value differs by which one it is:
+///
+///   L22  AddGatewayAuthentication      the two identity keys are read on the builder
+///        (GatewayExtensions.cs:28/31)  (GatewayExtensions.cs:28/31), so a missing one throws before the host
+///                                      exists: an unhandled exception, non-zero exit, nothing on stdout.
+///   L81  TryValidateStartupOptions     the options gate, the only one that ends the process with a value
+///        (return 1 at L83)             Program.cs chose: 1, with OptionsValidationExtensions' own sentence per
+///                                      failing member on stderr and an otherwise silent run.
+///   L137 app.Run()                     the Kafka consumer and the schema-registry client are resolved during
+///                                      the host start, so their guards surface as "Hosting failed to start" on
+///                                      stdout plus an unhandled exception on stderr - never as 1, no matter
+///                                      which key is missing.
+///
+/// Order matters too: with the identity keys gone the process dies at L22 and never reaches the options gate,
+/// which is why every scenario below supplies the keys it is not testing.
+///
+/// Unlike GridOperationsGateway, this service has no City/ZipCode pair, so the options gate here has exactly
+/// one member - AllowedCorsOrigins - and that one is backfilled by the shipped appsettings.json (see the
+/// control test for it at the end).
+/// </summary>
+public sealed class ProgramStartupTests
+{
+    // The application's own dll, copied next to this assembly's by the project reference - along with its
+    // appsettings.json, which is what the process reads as its content root configuration.
+    private static string AppDll => Path.Combine(AppContext.BaseDirectory, "GridPulse.CustomerBillingGateway.dll");
+
+    // Everything AppHost hands this service, spelled as environment keys. Every scenario starts from this
+    // baseline and removes the one key it is about, so "missing" here means nothing else supplied it.
+    private static readonly Dictionary<string, string> DeploymentSettings = new()
+    {
+        ["services__identity__http__0"] = "http://localhost:5000",
+        ["services__identity__https__0"] = "https://localhost:5001",
+        ["services__schema-registry__http__0"] = "http://localhost:8081",
+        ["ConnectionStrings__kafka"] = "localhost:9092",
+        ["CustomerBillingGateway__AllowedCorsOrigins__0"] = "http://localhost:5109"
+    };
+
+    // TestWebApplicationFactory publishes these same keys into this process's environment from its static
+    // constructor, and ProcessStartInfo hands its child the inherited environment. Without taking them back
+    // out first, a launched app would read infrastructure no test actually provides - and a "missing key"
+    // scenario would silently not be missing it.
+    private static readonly string[] LeakedKeys =
+    [
+        .. DeploymentSettings.Keys,
+        "ASPNETCORE_ENVIRONMENT",
+        "ASPNETCORE_URLS"
+    ];
+
+    // AddGatewayAuthentication reads both identity keys on the builder (GatewayExtensions.cs:28/31), before any
+    // host exists, so the process dies with the extension's own sentence and no host logging at all.
+    [Fact]
+    public async Task MissingIdentityHttpEndpoint_ExitsWithTheNamedGuardBeforeTheHostExists()
+    {
+        var result = await LaunchAsync(without: ["services__identity__http__0"]);
+
+        Assert.NotEqual(0, AssertExited(result));
+        Assert.Contains("Identity endpoint not configured.", result.StandardError);
+        Assert.DoesNotContain("Application started", result.StandardOutput);
+    }
+
+    // The second identity key is the HTTPS authority used for ValidIssuers, and it is read right after the
+    // first - so this one fails the same way, and only after the http:// key has been satisfied.
+    [Fact]
+    public async Task MissingIdentityHttpsEndpoint_ExitsWithTheNamedGuardBeforeTheHostExists()
+    {
+        var result = await LaunchAsync(without: ["services__identity__https__0"]);
+
+        Assert.NotEqual(0, AssertExited(result));
+        Assert.Contains("Identity HTTPS endpoint not configured.", result.StandardError);
+        Assert.DoesNotContain("Application started", result.StandardOutput);
+    }
+
+    // The schema-registry guard lives in a singleton factory (Program.cs:55-56) that is only resolved when
+    // AddKafkaConsumer's deserializer callback runs, i.e. during the host start. So the process reaches
+    // Kestrel, fails in a hosted startup, and reports it as a hosting failure rather than an exit code
+    // Program.cs chose. The slack is because the exit lags on a loaded machine.
+    [Fact]
+    public async Task MissingSchemaRegistryEndpoint_FailsTheHostStartWithTheNamedGuard()
+    {
+        var result = await LaunchAsync(
+            without: ["services__schema-registry__http__0"],
+            listenOn: "http://127.0.0.1:0",
+            timeoutMs: 60_000);
+
+        Assert.NotEqual(0, AssertExited(result));
+        Assert.Contains("Schema registry endpoint not configured.", result.StandardError);
+        Assert.Contains("Hosting failed to start", result.StandardOutput);
+        Assert.DoesNotContain("DataAnnotation validation failed", result.AllOutput);
+    }
+
+    // AddKafkaConsumer's own bootstrap-servers guard (ServiceDefaults), resolved in the same host-start pass,
+    // so it surfaces the same way the schema-registry guard is.
+    [Fact]
+    public async Task MissingKafkaBootstrapServers_FailsTheHostStartWithTheNamedGuard()
+    {
+        var result = await LaunchAsync(
+            without: ["ConnectionStrings__kafka"],
+            listenOn: "http://127.0.0.1:0",
+            timeoutMs: 60_000);
+
+        Assert.NotEqual(0, AssertExited(result));
+        Assert.Contains("No bootstrap servers configured.", result.StandardError);
+        Assert.Contains("Hosting failed to start", result.StandardOutput);
+        Assert.DoesNotContain("DataAnnotation validation failed", result.AllOutput);
+    }
+
+    // The control for all of the above: the same launch with every key supplied. A gateway that clears the
+    // gates does not exit - it serves - so the assertion is that it was still running when this test drew the
+    // line, that Kestrel had announced its address, and that neither gate had written anything to stderr.
+    // (The Kafka client is unhappy about having no broker to talk to; that noise is on stdout and is not a
+    // startup gate, which is exactly the distinction this control holds.)
+    [Fact]
+    public async Task FullyConfiguredStartup_PassesEveryGateAndStartsTheHost()
+    {
+        var result = await LaunchAsync(listenOn: "http://127.0.0.1:0", timeoutMs: 10_000);
+
+        Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
+        Assert.Contains("Now listening on", result.StandardOutput);
+        Assert.Contains("Application started", result.StandardOutput);
+        Assert.DoesNotContain("DataAnnotation validation failed", result.StandardError);
+        Assert.DoesNotContain("Unhandled exception", result.StandardError);
+        Assert.DoesNotContain("Hosting failed to start", result.StandardOutput);
+    }
+
+    // Documents why no launched-process test can show the AllowedCorsOrigins gate: the shipped
+    // appsettings.json carries one origin, so dropping the environment key does not leave the options section
+    // unset - the array is still populated and the gate passes. That gate is covered in
+    // CustomerBillingGatewayOptionsValidationTests instead, against a host with no such backfill.
+    [Fact]
+    public async Task AllowedCorsOriginsEnvironmentKeyAbsent_StillStartsBecauseAppsettingsSuppliesOne()
+    {
+        var result = await LaunchAsync(
+            without: ["CustomerBillingGateway__AllowedCorsOrigins__0"],
+            listenOn: "http://127.0.0.1:0",
+            timeoutMs: 10_000);
+
+        Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
+        Assert.Contains("Application started", result.StandardOutput);
+        Assert.DoesNotContain("AllowedCorsOrigins", result.StandardError);
+        Assert.DoesNotContain("DataAnnotation validation failed", result.StandardError);
+    }
+
+    /// <summary>
+    /// Launches the gateway dll once, with this scenario's configuration and nothing else.
+    /// </summary>
+    /// <param name="without">Baseline keys this scenario means to have missing.</param>
+    /// <param name="overrides">Values to set (or blank out) on top of the remaining baseline.</param>
+    /// <param name="listenOn">
+    /// An ASPNETCORE_URLS value, for the scenarios expected to reach Kestrel. Port 0 lets the OS pick a free
+    /// port, so a control run cannot fail on a busy one.
+    /// </param>
+    /// <param name="timeoutMs">
+    /// How long to wait for an exit. Every gate here reports within a second of startup; the slack is for
+    /// process start, and for the control scenarios, where not exiting is the result.
+    /// </param>
+    private static async Task<LaunchResult> LaunchAsync(
+        string[]? without = null,
+        Dictionary<string, string>? overrides = null,
+        string? listenOn = null,
+        int timeoutMs = 20_000)
+    {
+        if (!File.Exists(AppDll))
+        {
+            Assert.Fail($"Expected the application to have been built at {AppDll}.");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        psi.ArgumentList.Add(AppDll);
+
+        // Production, so the app reads the same appsettings.json a deployment would rather than a Development
+        // overlay. Warning for everything else, so ordinary startup logging cannot be mistaken for the failure
+        // being asserted on - except the Lifetime category, whose "Now listening on" / "Application started"
+        // lines are what the control scenarios assert on.
+        psi.Environment["DOTNET_ENVIRONMENT"] = "Production";
+        psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
+        psi.Environment["Logging__LogLevel__Default"] = "Warning";
+        psi.Environment["Logging__LogLevel__Microsoft.Hosting.Lifetime"] = "Information";
+
+        foreach (var key in LeakedKeys)
+        {
+            psi.Environment.Remove(key);
+        }
+
+        foreach (var (key, value) in DeploymentSettings)
+        {
+            if (without is not null && Array.IndexOf(without, key) >= 0)
+            {
+                continue;
+            }
+
+            psi.Environment[key] = value;
+        }
+
+        if (overrides is not null)
+        {
+            foreach (var (key, value) in overrides)
+            {
+                psi.Environment[key] = value;
+            }
+        }
+
+        if (listenOn is not null)
+        {
+            psi.Environment["ASPNETCORE_URLS"] = listenOn;
+        }
+
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {AppDll}.");
+
+        // Drained before waiting on exit: both streams fill a fixed pipe buffer, and a gateway printing a full
+        // stack trace would block on writing once it is full while this side waited on the exit.
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        var exitTask = process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var timedOut = await Task.WhenAny(exitTask, Task.Delay(timeoutMs, TestContext.Current.CancellationToken)) != exitTask;
+
+        if (timedOut)
+        {
+            TryKill(process);
+            // Let the killed process settle so its exit task is not left unobserved and the pipes close.
+            await Task.WhenAny(exitTask, Task.Delay(2_000, TestContext.Current.CancellationToken));
+        }
+        else
+        {
+            await exitTask;
+        }
+
+        return new LaunchResult(
+            timedOut,
+            process.HasExited ? process.ExitCode : 0,
+            await TextAsync(stdoutTask),
+            await TextAsync(stderrTask));
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // The process is on its way out either way; a kill that loses the race is not a test failure.
+        }
+    }
+
+    // Guard on the stream reads so a hung child cannot turn a scenario into a test-runner timeout.
+    private static async Task<string> TextAsync(Task<string> readTask)
+    {
+        if (await Task.WhenAny(readTask, Task.Delay(5_000, TestContext.Current.CancellationToken)) != readTask)
+        {
+            return "(stream not finished)";
+        }
+
+        return await readTask;
+    }
+
+    // Turns "it never exited" into a readable failure instead of a bare 0-vs-1 mismatch.
+    private static int AssertExited(LaunchResult result)
+    {
+        Assert.False(result.TimedOut, $"Expected the gateway to exit; it was still running at the deadline.\n{result.AllOutput}");
+        return result.ExitCode;
+    }
+
+    // The two streams kept apart so a failure can point at one, plus joined. Which stream a startup failure
+    // lands on depends on whether it came from Console.Error (the options gate), the logger (the host start),
+    // or the runtime's unhandled-exception report (both of the ones here).
+    private sealed record LaunchResult(bool TimedOut, int ExitCode, string StandardOutput, string StandardError)
+    {
+        public string AllOutput => StandardOutput + "\n" + StandardError;
+    }
+}

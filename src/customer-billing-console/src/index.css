@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+:root {
+  --color-primary: #1e40af;
+  --color-primary-hover: #1e3a8a;
+  --color-accent: #f59e0b;
+  --color-accent-dark: #92400e;
+  --color-accent-bg: #fffbeb;
+  --color-accent-border: #fde68a;
+}
+
+/*
+Chart palette (UsageBarChart) — validated with the data visualization validator:
+light: bar #257de0 on chart surface #ffffff; dark: bar #338ced on
+chart surface #191919. The SVG resolves these through CSS custom
+properties so dark mode is a one-line override, not a second chart.
+*/
+:root {
+  --chart-bar: #257de0;
+  --chart-ink-2: #666666;
+  --chart-grid: #e7e7e7;
+  --chart-baseline: #c2c2c2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chart-bar: #338ced;
+    --chart-ink-2: #9c9c9c;
+    --chart-grid: #303030;
+    --chart-baseline: #474747;
+  }
+}
