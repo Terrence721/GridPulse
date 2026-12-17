@@ -52,17 +52,7 @@ jobs:
         # One entry per service that has a Dockerfile (src/<Dir>). image-name is the
         # GHCR package (lowercase; repo names must be), service-dir the build context.
         #
-        # build-args is a fixed matrix default: the Node console images bake VITE_*
-        # in at build time, while the .NET and notification images declare no build
-        # args at all, so the shared set is harmless to them (buildx ignores args a
-        # Dockerfile doesn't declare). An include entry that needs a different set
-        # overrides the default; customer-billing-console's points VITE_GATEWAY_URL at
-        # its own gateway's host port (5108, not the grid-ops gateway's 5106).
-        build-args:
-          - |
-            VITE_GATEWAY_URL=http://localhost:5106
-            VITE_IDENTITY_URL=http://localhost:5105
-            VITE_CONSOLE_ORIGIN=http://localhost:5107
+        # The console images bake VITE_* values in at build time.
         include:
           - service: identity
             service-dir: Identity
@@ -94,11 +84,14 @@ jobs:
           - service: grid-ops-console
             service-dir: grid-ops-console
             image-name: gridpulse-grid-ops-console
+            build-args: |
+              VITE_GATEWAY_URL=http://localhost:5106
+              VITE_IDENTITY_URL=http://localhost:5105
+              VITE_CONSOLE_ORIGIN=http://localhost:5107
           - service: customer-billing-console
             service-dir: customer-billing-console
             image-name: gridpulse-customer-billing-console
-            # Overrides the matrix default: the customer SPA's built-in gateway
-            # origin is its BFF's host port (5108), not the grid-ops gateway's.
+            # The customer SPA targets its own gateway on port 5108.
             build-args: |
               VITE_GATEWAY_URL=http://localhost:5108
               VITE_IDENTITY_URL=http://localhost:5105
@@ -124,9 +117,6 @@ jobs:
         with:
           context: .
           file: src/${{ matrix.service-dir }}/Dockerfile
-          # The fixed default (see strategy.matrix above) covers the grid-ops
-          # console; services that need different args carry them in their own
-          # include entry, which replaces the default.
           build-args: ${{ matrix.build-args }}
           push: true
           tags: |
@@ -205,7 +195,7 @@ jobs:
             grid-ops-console:        { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-ops-console:${IMAGE_TAG}" }
             customer-billing-console: { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-customer-billing-console:${IMAGE_TAG}" }
           EOF
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring up -d --wait
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring up -d --wait --no-build --pull always
 
       - name: Post-deploy smoke — hit each service's /health
         # Each service publishes to a host port (docker-compose.yml `ports:`). The
@@ -235,9 +225,11 @@ jobs:
           probe http://localhost:5109/        customer-billing-console
           echo "All service /health probes returned 200."
 
-      - name: Show collector logs on failure
+      - name: Show stack status and logs on failure
         if: failure()
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring logs --no-color otel-collector || true
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring ps -a || true
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring logs --no-color || true
 
       - name: Tear down the stack
         if: always()
