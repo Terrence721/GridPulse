@@ -1,7 +1,7 @@
+using System.Diagnostics.Metrics;
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using OpenTelemetry.Metrics;
 
 // Same namespace as the rest of ServiceDefaults (Extensions.cs, M2MClientCredentialsHandler.cs):
 // every consumer project already sees this type with no extra using.
@@ -36,9 +36,6 @@ public sealed class DeadLetterProducer : IDeadLetterProducer
     private readonly ILogger<DeadLetterProducer> _logger;
     private static readonly Meter _meter = new Meter("gridpulse-dead-letter-producer");
     private static readonly Counter<long> _routedCounter = _meter.CreateCounter<long>("gridpulse_deadletter_routed_total", description: "Total records routed to dead-letter queue");
-
-    private readonly IProducer<Null, byte[]> _producer;
-    private readonly ILogger<DeadLetterProducer> _logger;
 
     public DeadLetterProducer(IProducer<Null, byte[]> producer, ILogger<DeadLetterProducer> logger)
     {

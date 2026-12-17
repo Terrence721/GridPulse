@@ -1,7 +1,7 @@
+using System.Diagnostics.Metrics;
 using Confluent.Kafka;
 using GridPulse.UsageAggregation.Avro;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry.Metrics;
 
 namespace GridPulse.UsageAggregation;
 
@@ -97,7 +97,7 @@ public sealed class MeterReadingConsumer(
             try
             {
                 using var scope = scopeFactory.CreateScope();
-                var processor = scope.ServiceProvider.GetRequiredService<ReadingProcessor>;
+                var processor = scope.ServiceProvider.GetRequiredService<ReadingProcessor>();
                 await processor.ProcessAsync(request, stoppingToken);
                 _messagesProcessedCounter.Add(1);
             }

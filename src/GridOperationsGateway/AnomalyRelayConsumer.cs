@@ -1,9 +1,9 @@
+using System.Diagnostics.Metrics;
 using Confluent.Kafka;
 using GridPulse.GridOperationsGateway.Avro;
 using GridPulse.GridOperationsGateway.Hubs;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry.Metrics;
 
 namespace GridPulse.GridOperationsGateway;
 

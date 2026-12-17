@@ -1,7 +1,7 @@
+using System.Diagnostics.Metrics;
 using Confluent.Kafka;
 using GridPulse.Billing.Avro;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry.Metrics;
 
 namespace GridPulse.Billing;
 
@@ -46,7 +46,7 @@ public sealed class UsageAggregatedConsumer(
                     if (ex.ConsumerRecord?.Topic != null &&
                         ex.ConsumerRecord.Message?.Value is byte[] rawBytes)
                     {
-                        await _deadLetterProducer.WriteAsync(
+                        await deadLetterProducer.WriteAsync(
                             originalTopic: ex.ConsumerRecord.Topic,
                             partition: ex.ConsumerRecord.Partition,
                             offset: ex.ConsumerRecord.Offset,
