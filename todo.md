@@ -330,7 +330,7 @@ An outside review of the repo produced a numbered list of findings. Items 6 and 
 | 7 | Phase 3 — Node.js Notification Service + Account/Customer Service | Done and verified live end-to-end — real Account/Customer Service backing `AccountId`-keyed usage/billing, a real Notification Service delivering real webhook POSTs, full pipeline re-verified live (two real bugs found and fixed: [#23](https://github.com/Terrence721/GridPulse/issues/23), [#24](https://github.com/Terrence721/GridPulse/issues/24)) — [#12](https://github.com/Terrence721/GridPulse/issues/12) |
 | 8a | Phase 4a — Grid Operations console (Identity + BFF gateway + React dashboard for field crews/dispatchers) | In progress — tracked under [#13](https://github.com/Terrence721/GridPulse/issues/13), breakdown below |
 | 8b | Phase 4b — Customer billing dashboard (usage/invoice dashboard) | Backlog — [#13](https://github.com/Terrence721/GridPulse/issues/13) |
-| 9 | Phase 5 — CI/CD pipeline | Backlog — [#14](https://github.com/Terrence721/GridPulse/issues/14) |
+| 9 | Phase 5 — CI/CD pipeline | Done and live in CI — GitHub Actions `cicd.yml`: 9-service Docker matrix build+push to GHCR, single-VM Docker Compose deploy with generated one-shot secrets, and a post-deploy /health smoke across every service; unit/contract tests stay in `test.yml`, static analysis in `codeql.yml` — [#14](https://github.com/Terrence721/GridPulse/issues/14) |
 | 10 | Phase 6 — Observability + resiliency hardening | Done — [#15](https://github.com/Terrence721/GridPulse/issues/15) |
 
 **Phase 4a — Grid Operations console breakdown** (why it ships before Phase 4b: see [docs/architecture.md](docs/architecture.md)'s "Phase 4 split in two" entry):

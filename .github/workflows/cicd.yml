@@ -1,0 +1,213 @@
+# Phase 5 — CI/CD pipeline (issue #14).
+#
+# Three jobs, all on ubuntu-latest:
+#
+#   images          — per-service Docker build matrix: every service image is built and
+#                     pushed to GHCR, tagged with the commit SHA and (on main) latest.
+#                     This is the "containerize" step.
+#   deploy-smoke    — brings the whole stack up on the runner via Docker Compose
+#                     (the single-VM deploy option the issue names), pulls the images
+#                     the matrix job pushed, waits for every service to become healthy,
+#                     then runs a post-deploy smoke test that hits each service's /health
+#                     endpoint over the host port mapping.
+#
+# Unit/contract tests are owned by test.yml and static analysis by codeql.yml; this
+# workflow deliberately only adds the build/push + deploy + post-deploy smoke pillars,
+# so nothing runs twice.
+#
+# Secrets: compose interpolates the stack's required keys with `:?` guards, so the
+# deploy job generates one-shot random values (never a placeholder) and writes them to
+# a runner-local .env that is never committed.
+
+name: CI/CD
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+  # Pushing the per-service images to ghcr.io needs packages: write.
+  packages: write
+
+env:
+  # The deploy job pulls what the matrix job pushes; both use this tag.
+  IMAGE_TAG: ${{ github.sha }}
+  # The GHCR registry path for this repo, lowercased. Docker image references
+  # require the owner/repo portion to be lowercase, but the account is
+  # `Terrence721` and the repo is `GridPulse` (mixed case). The path is static
+  # for this repo, so hardcode it once here and reuse it in the deploy job to
+  # guarantee the pull prefix is byte-identical to the push tags.
+  IMAGE_REGISTRY: "ghcr.io/terrence721/gridpulse"
+
+jobs:
+  images:
+    name: Build & push ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # One entry per service that has a Dockerfile (src/<Dir>). image-name is the
+        # GHCR package (lowercase; repo names must be), service-dir the build context.
+        include:
+          - service: identity
+            service-dir: Identity
+            image-name: gridpulse-identity
+          - service: account-customer
+            service-dir: AccountCustomer
+            image-name: gridpulse-account-customer
+          - service: usage-aggregation
+            service-dir: UsageAggregation
+            image-name: gridpulse-usage-aggregation
+          - service: billing
+            service-dir: Billing
+            image-name: gridpulse-billing
+          - service: grid-operations
+            service-dir: GridOperations
+            image-name: gridpulse-grid-operations
+          - service: grid-operations-gateway
+            service-dir: GridOperationsGateway
+            image-name: gridpulse-grid-operations-gateway
+          - service: meter-simulator
+            service-dir: MeterSimulator
+            image-name: gridpulse-meter-simulator
+          - service: notification-service
+            service-dir: notification-service
+            image-name: gridpulse-notification-service
+          - service: grid-ops-console
+            service-dir: grid-ops-console
+            image-name: gridpulse-grid-ops-console
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.service }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/${{ matrix.service-dir }}/Dockerfile
+          # The Node images bake VITE_* in at build time; the .NET images ignore args
+          # they don't declare, so one shared args set is safe across the matrix.
+          build-args: |
+            VITE_GATEWAY_URL=http://localhost:5106
+            VITE_IDENTITY_URL=http://localhost:5105
+            VITE_CONSOLE_ORIGIN=http://localhost:5107
+          push: true
+          tags: |
+            ${{ env.IMAGE_REGISTRY }}/${{ matrix.image-name }}:${{ env.IMAGE_TAG }}
+            ${{ env.IMAGE_REGISTRY }}/${{ matrix.image-name }}:latest
+
+  deploy-smoke:
+    name: Deploy (Docker Compose) + post-deploy smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: images
+    env:
+      # Resolve in compose (at up *and* down time), not in the shell, so the
+      # override file is stateless and the teardown step interpolates the same
+      # values the bring-up step did. IMAGE_TAG and IMAGE_REGISTRY are set at
+      # the workflow level; IMAGE_REGISTRY already carries the lowercased
+      # owner/repo that Docker requires, so this prefix matches the matrix push
+      # exactly.
+      GRIDPULSE_IMAGE_PREFIX: "ghcr.io/terrence721/gridpulse"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Log in to GitHub Container Registry
+        # Pulling the matrix job's images back off GHCR for the compose deploy.
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate one-shot .env for the stack
+        # compose requires these keys (docker-compose.yml uses `${VAR:?...}`) and the
+        # services refuse the committed placeholder values outside Development, so
+        # generate random ones here. Written to a runner-local .env that never leaves
+        # this job and is never committed.
+        run: |
+          set -euo pipefail
+          gen() { openssl rand -hex 16; }
+          cat > .env <<EOF
+          POSTGRES_PASSWORD=$(gen)
+          STRIPE_SECRET_KEY=sk_test_ci_$(gen)
+          STRIPE_WEBHOOK_SIGNING_SECRET=whsec_ci_$(gen)
+          IDENTITY_SMOKE_TEST_CLIENT_SECRET=$(gen)
+          M2M_CLIENT_SECRET=$(gen)
+          WEBHOOK_SIGNING_SECRET=$(gen)
+          CONSOLE_ORIGIN=http://localhost:5107
+          NOTIFICATION_WEBHOOK_URL=http://localhost:9999/webhook
+          NOTIFICATION_WEBHOOK_ALLOWED_HOSTS=localhost;127.0.0.1;host.docker.internal
+          EOF
+          echo "Wrote .env with $(wc -l < .env) keys (values not printed)."
+
+      - name: Bring up the stack (pulls the pushed images)
+        # The base docker-compose.yml declares `build:` for every service image and is
+        # the local-dev source of truth; the deploy override below swaps in `image:` so
+        # compose pulls the exact GHCR image this commit pushed, and `--profile
+        # monitoring` adds otel-collector/prometheus/grafana/jaeger. `--wait` blocks
+        # until every service with a healthcheck reports healthy (or times out).
+        # Quoted heredoc: no shell expansion at write time — compose resolves
+        # ${GRIDPULSE_IMAGE_PREFIX} (job env) and ${IMAGE_TAG} (workflow env) at
+        # both `up` and `down`, so teardown needs nothing re-exported.
+        run: |
+          set -euo pipefail
+          cat > docker-compose.ci.yml <<'EOF'
+          services:
+            identity:                { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-identity:${IMAGE_TAG}" }
+            account-customer:        { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-account-customer:${IMAGE_TAG}" }
+            usage-aggregation:       { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-usage-aggregation:${IMAGE_TAG}" }
+            billing:                 { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-billing:${IMAGE_TAG}" }
+            grid-operations:         { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-operations:${IMAGE_TAG}" }
+            grid-operations-gateway: { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-operations-gateway:${IMAGE_TAG}" }
+            meter-simulator:         { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-meter-simulator:${IMAGE_TAG}" }
+            notification-service:    { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-notification-service:${IMAGE_TAG}" }
+            grid-ops-console:        { image: "${GRIDPULSE_IMAGE_PREFIX}/gridpulse-grid-ops-console:${IMAGE_TAG}" }
+          EOF
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring up -d --wait
+
+      - name: Post-deploy smoke — hit each service's /health
+        # Each service publishes to a host port (docker-compose.yml `ports:`). The
+        # .NET services gate /health on Staging (compose runs ASPNETCORE_ENVIRONMENT=Staging),
+        # notification-service serves /health on 8080, and the console SPA answers on
+        # :5107. Fail fast on the first red so the log points at the culprit.
+        run: |
+          set -euo pipefail
+          probe() { # url label
+            for i in $(seq 1 60); do
+              if curl -fsS -o /dev/null -w '%{http_code}' "$1" 2>/dev/null | grep -q 200; then
+                echo "OK  $2 ($1)"; return 0
+              fi
+              sleep 5
+            done
+            echo "FAIL  $2 ($1) did not return 200 within 300s"; return 1
+          }
+          probe http://localhost:5105/health  identity
+          probe http://localhost:5103/health  account-customer
+          probe http://localhost:5101/health  usage-aggregation
+          probe http://localhost:5102/health  billing
+          probe http://localhost:5104/health  grid-operations
+          probe http://localhost:5106/health  grid-operations-gateway
+          probe http://localhost:8080/health  notification-service
+          probe http://localhost:5107/        grid-ops-console
+          echo "All service /health probes returned 200."
+
+      - name: Tear down the stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile monitoring down -v --remove-orphans || true
