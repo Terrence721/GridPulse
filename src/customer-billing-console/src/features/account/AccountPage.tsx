@@ -112,9 +112,9 @@ function AccountPage() {
             e.preventDefault()
             if (!account || !webhookDirty) return
             setSaved(false)
-            void updateWebhook({ id: account.id, contactWebhookUrl: webhook }).then(() =>
-              setSaved(true)
-            )
+            void updateWebhook({ id: account.id, contactWebhookUrl: webhook }).then(
+              () => setSaved(true)
+            ).catch(() => {})
           }}
         >
           <input
