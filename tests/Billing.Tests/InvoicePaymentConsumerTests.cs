@@ -576,9 +576,10 @@ public sealed class InvoicePaymentConsumerTests
         consumerMock.Verify(c => c.Subscribe("billing.invoice.generated"), Times.Once);
         consumerMock.Verify(c => c.Consume(It.IsAny<CancellationToken>()), Times.Once);
 
-        // Stopping is not an incident: the cancellation path logs nothing, so a redestart does not
-        // read as a Kafka outage.
-        Assert.Empty(logger.Entries);
+        // Stopping is not an incident: only the informational metrics summary is logged.
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Equal("InvoicePaymentConsumer metrics — processed: 0, failed: 0, skipped: 0", entry.Message);
     }
 
     [Fact]
@@ -727,8 +728,11 @@ public sealed class InvoicePaymentConsumerTests
         Assert.Equal(3, logger.Entries.Count(e =>
             e.Level == LogLevel.Warning &&
             e.Message.Contains("Skipping billing invoice generated message with unparseable InvoiceId")));
-        // The shutdown poll logs nothing, so the three skip warnings are the whole log.
-        Assert.Equal(3, logger.Entries.Count);
+        // Shutdown also logs the accumulated metrics.
+        Assert.Equal(4, logger.Entries.Count);
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Information &&
+            e.Message == "InvoicePaymentConsumer metrics — processed: 0, failed: 0, skipped: 3");
 
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
