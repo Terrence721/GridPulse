@@ -252,6 +252,10 @@ services:
         condition: service_healthy
       schema-registry:
         condition: service_healthy
+      # Both services migrate gridpulsedb at startup. Let usage-aggregation
+      # create it first to avoid concurrent CREATE DATABASE failures.
+      usage-aggregation:
+        condition: service_healthy
     networks:
       - gridpulse-network
 
