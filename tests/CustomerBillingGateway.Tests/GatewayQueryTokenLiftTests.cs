@@ -24,7 +24,7 @@ public sealed class GatewayQueryTokenLiftTests
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.Configuration["services:identity:http:0"] = "http://localhost:5000";
         builder.Configuration["services:identity:https:0"] = "https://localhost:5001";
-        builder.AddGatewayAuthentication(audience: "billing-api");
+        builder.AddApiAuthentication(audience: "billing-api");
         using var host = builder.Build();
 
         var options = host.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()

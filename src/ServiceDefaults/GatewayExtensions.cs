@@ -98,6 +98,24 @@ public static class GatewayExtensions
                     options.Audience = audience;
                     options.RequireHttpsMetadata = false; // dev-only container network; revisit before any real deployment
                     options.TokenValidationParameters.ValidIssuers = issuers;
+
+                    // SignalR/WebSocket transports can't set an Authorization header on the handshake -
+                    // the JS client instead appends the token as ?access_token=..., which JwtBearer ignores
+                    // by default. We explicitly accept it only for /hubs-scoped requests so the token does
+                    // not leak into general-purpose access logs or Referer headers for non-SignalR paths.
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnMessageReceived = context =>
+                        {
+                            var accessToken = context.Request.Query["access_token"];
+                            if (!string.IsNullOrEmpty(accessToken) &&
+                                context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                            {
+                                context.Token = accessToken;
+                            }
+                            return Task.CompletedTask;
+                        }
+                    };
                 });
         }
         else
@@ -105,6 +123,7 @@ public static class GatewayExtensions
             builder.Services.AddAuthentication();
         }
 
+        // Always add authorization so RequireAuthorization() endpoints work (get 401, not host crash)
         builder.Services.AddAuthorization();
 
         return builder;

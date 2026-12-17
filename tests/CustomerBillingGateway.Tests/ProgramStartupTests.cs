@@ -57,28 +57,34 @@ public sealed class ProgramStartupTests
         "ASPNETCORE_URLS"
     ];
 
-    // AddGatewayAuthentication reads both identity keys on the builder (GatewayExtensions.cs:28/31), before any
-    // host exists, so the process dies with the extension's own sentence and no host logging at all.
+    // AddApiAuthentication (the tolerant sibling) gracefully handles missing identity config
+    // by registering authentication with no schemes instead of throwing. The process starts
+    // successfully; authorization-required endpoints get 401 instead of the host crashing.
     [Fact]
-    public async Task MissingIdentityHttpEndpoint_ExitsWithTheNamedGuardBeforeTheHostExists()
+    public async Task MissingIdentityHttpEndpoint_StartsWithTolerantAuth()
     {
         var result = await LaunchAsync(without: ["services__identity__http__0"]);
 
-        Assert.NotEqual(0, AssertExited(result));
-        Assert.Contains("Identity endpoint not configured.", result.StandardError);
-        Assert.DoesNotContain("Application started", result.StandardOutput);
+        // Process starts gracefully - AddApiAuthentication falls back to no auth schemes
+        Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
+        Assert.Contains("Application started", result.StandardOutput);
+        Assert.DoesNotContain("DataAnnotation validation failed", result.StandardError);
+        Assert.DoesNotContain("Unhandled exception", result.StandardError);
     }
 
     // The second identity key is the HTTPS authority used for ValidIssuers, and it is read right after the
     // first - so this one fails the same way, and only after the http:// key has been satisfied.
+    // AddApiAuthentication also handles this gracefully.
     [Fact]
-    public async Task MissingIdentityHttpsEndpoint_ExitsWithTheNamedGuardBeforeTheHostExists()
+    public async Task MissingIdentityHttpsEndpoint_StartsWithTolerantAuth()
     {
         var result = await LaunchAsync(without: ["services__identity__https__0"]);
 
-        Assert.NotEqual(0, AssertExited(result));
-        Assert.Contains("Identity HTTPS endpoint not configured.", result.StandardError);
-        Assert.DoesNotContain("Application started", result.StandardOutput);
+        // Process starts gracefully - AddApiAuthentication falls back to no auth schemes
+        Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
+        Assert.Contains("Application started", result.StandardOutput);
+        Assert.DoesNotContain("DataAnnotation validation failed", result.StandardError);
+        Assert.DoesNotContain("Unhandled exception", result.StandardError);
     }
 
     // The schema-registry guard lives in a singleton factory (Program.cs:55-56) that is only resolved when

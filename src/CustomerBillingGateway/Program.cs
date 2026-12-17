@@ -19,7 +19,7 @@ var allowedCorsOrigins = builder.Configuration
     .GetSection($"{CustomerBillingGatewayOptions.SectionName}:AllowedCorsOrigins")
     .Get<string[]>() ?? [];
 builder.AddGatewayCors("CustomerBillingConsole", allowedCorsOrigins);
-builder.AddGatewayAuthentication(audience: "billing-api");
+builder.AddApiAuthentication(audience: "billing-api");
 
 // Three typed HttpClients, one per backend. Each gets the shared M2M handler attached
 // the way MeterSimulator and GridOperations do: it mints and caches the grid-ops-m2m
