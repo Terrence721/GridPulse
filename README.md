@@ -100,7 +100,7 @@ Tracked in detail in [`todo.md`](todo.md) (the source of truth) and the [project
 - [x] **Phase 2 — Introduce Kafka.** Replace REST calls between services with Kafka topics; add a schema registry.
 - [x] **Phase 3 — Polyglot + accounts.** Add the Node.js Notification Service and the Account/Customer Service.
 - [ ] **Phase 4a — Grid Operations console.** Duende IdentityServer, the Grid Operations BFF gateway, and the React/Redux Toolkit frontend are all built and live-verified end-to-end, under automated tests (135 gateway + 64 frontend Vitest, plus 15 Playwright browser tests that drive login → work-order reads → geocode → detail against the live stack). Left open: remaining UI polish.
-- [ ] **Phase 4b — Customer billing dashboard.** Build the React/Redux Toolkit dashboard and BFF gateway for usage/billing — deferred until Phase 4a ships (needs new `Billing`/`UsageAggregation` read endpoints first).
+- [x] **Phase 4b — Customer billing dashboard.** Build the React/Redux Toolkit dashboard and BFF gateway for usage/billing.
 - [x] **Phase 5 — CI/CD.** GitHub Actions build/test/containerize/deploy pipeline: `cicd.yml` builds and pushes every service image to GHCR, deploys the stack with Docker Compose, and smokes each service's `/health` post-deploy.
 - [ ] **Phase 6 — Observability & resiliency.** OpenTelemetry, dashboards, retries/circuit breakers, dead-letter queues, chaos testing.
 
