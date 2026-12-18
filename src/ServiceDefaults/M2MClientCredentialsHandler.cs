@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Microsoft.Extensions.Hosting;
 
@@ -15,6 +17,11 @@ namespace Microsoft.Extensions.Hosting;
 // referenced by the callers - and that inner client is separate from the account-customer
 // client on purpose: reusing the client it is installed into would loop the Authorization
 // header onto the token request itself.
+//
+// The callers install it through ConfigurePrimaryHttpMessageHandler, which replaces the
+// runtime's default SocketsHttpHandler terminal rather than wrapping one, so this constructor
+// supplies its own terminal: without an InnerHandler the first base.SendAsync would throw
+// "The inner handler has not been assigned" on every request that reaches it.
 //
 // Disabled by design when unconfigured: a launch without M2MClient:Secret (the test hosts and
 // standalone runs) constructs the handler with an empty authority or secret, in which case it
@@ -36,6 +43,7 @@ public sealed class M2MClientCredentialsHandler : DelegatingHandler
     private DateTimeOffset _accessTokenExpiresAtUtc;
 
     public M2MClientCredentialsHandler(string? authority, string clientId, string? clientSecret)
+        : base(new SocketsHttpHandler())
     {
         _authority = authority?.TrimEnd('/') ?? string.Empty;
         _clientId = clientId;
@@ -148,5 +156,7 @@ public sealed class M2MClientCredentialsHandler : DelegatingHandler
         return token;
     }
 
-    private sealed record M2MTokenResponse(string? AccessToken, long ExpiresIn);
+    private sealed record M2MTokenResponse(
+        [property: JsonPropertyName("access_token")] string? AccessToken,
+        [property: JsonPropertyName("expires_in")] long ExpiresIn);
 }

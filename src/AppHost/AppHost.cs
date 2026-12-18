@@ -169,8 +169,13 @@ var billing = builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("Stripe__SecretKey", stripeSecretKey)
     .WithEnvironment("Stripe__WebhookSigningSecret", stripeWebhookSecret)
-    .WithEnvironment("services__identity__http__0", "http://localhost:5000")
-    .WithEnvironment("services__identity__https__0", "https://localhost:5001");
+    // Identity's live endpoints, taken from the resource itself instead of a literal.
+    // AddApiAuthentication derives Authority and ValidIssuers from these keys, and Identity's
+    // token `iss` follows the request base URL that minted it, so a literal dev-port pair that
+    // nothing actually listens on (5000/5001 here) makes every token fail issuer validation —
+    // the gateway answers 401 `The issuer 'http://localhost:5105' is invalid`.
+    .WithEnvironment("services__identity__http__0", identity.GetEndpoint("http"))
+    .WithEnvironment("services__identity__https__0", identity.GetEndpoint("https"));
 
 var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperations/GridPulse.GridOperations.csproj")
     .WithReference(gridOperationsDb)
@@ -238,8 +243,12 @@ var customerBillingGateway = builder.AddDotnetProject("customer-billing-gateway"
     .WithHttpEndpoint(port: 5108, targetPort: 5108, isProxied: false)
     .WithHttpHealthCheck(path: "/health", endpointName: "http")
     .WithEnvironment("M2MClient__Secret", m2mClientSecret)
-    .WithEnvironment("services__identity__http__0", "http://localhost:5000")
-    .WithEnvironment("services__identity__https__0", "https://localhost:5001")
+    // Same sourcing as billing above. This BFF both validates the console's browser token
+    // (aud `billing-api`) and mints its own M2M token against `services:identity:https:0` for
+    // the backend hops, so both Identity endpoints have to be the live ones and both have to
+    // land in ValidIssuers.
+    .WithEnvironment("services__identity__http__0", identity.GetEndpoint("http"))
+    .WithEnvironment("services__identity__https__0", identity.GetEndpoint("https"))
     // The gateway's CORS allow-list is the same customer origin Identity trusts,
     // injected here instead of relying on the committed appsettings.json entry.
     .WithEnvironment("CustomerBillingGateway__AllowedCorsOrigins__0", customerOrigin);
