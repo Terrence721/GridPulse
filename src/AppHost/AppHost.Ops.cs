@@ -75,8 +75,8 @@ public static class OpsAppHost
             .WithHttpHealthCheck(path: "/health", endpointName: "http")
             .WithEnvironment("SmokeTestClient__Secret", "SmokeTestSecretValue")
             .WithEnvironment("M2MClient__Secret", "M2MSecretValue")
-            .WithEnvironment("ConsoleClient__Origin", "http://localhost:5107")
-            .WithEnvironment("CustomerClient__Origin", "http://localhost:5109");
+            .WithEnvironment("ConsoleClient__Origin", "http://ops.localhost:5107")
+            .WithEnvironment("CustomerClient__Origin", "http://billing.localhost:5109");
 
         // ===================== END SHARED INFRASTRUCTURE =====================
 
@@ -91,7 +91,7 @@ public static class OpsAppHost
             .WithHttpHealthCheck(path: "/health", endpointName: "http")
             .WithEnvironment("GridOperationsGateway__City", "DemoCity")
             .WithEnvironment("GridOperationsGateway__ZipCode", "12345")
-            .WithEnvironment("GridOperationsGateway__AllowedCorsOrigins__0", "http://localhost:5107");
+            .WithEnvironment("GridOperationsGateway__AllowedCorsOrigins__0", "http://ops.localhost:5107");
 
         // Grid Operations Console - hostname ops.localhost:5107
         builder.AddViteApp("grid-ops-console", "../grid-ops-console")
