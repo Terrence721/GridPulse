@@ -119,7 +119,7 @@ public sealed partial class AppHostBilling
             .WithEnvironment("M2MClient__Secret", "M2MSecretValue")
             .WithEnvironment("services__identity__http__0", identity.GetEndpoint("http"))
             .WithEnvironment("services__identity__https__0", identity.GetEndpoint("https"))
-            .WithEnvironment("CustomerBillingGateway__AllowedCorsOrigins__0", "http://localhost:5109");
+            .WithEnvironment("CustomerBillingGateway__AllowedCorsOrigins__0", "http://billing.localhost:5109");
 
         // Customer Billing Console - hostname billing.localhost:5109
         builder.AddViteApp("customer-billing-console", "../customer-billing-console")
@@ -169,5 +169,7 @@ public sealed partial class AppHostBilling
         }
 
         // ===================== END CLEANUP SWEEP =====================
+
+        builder.Build().Run();
     }
 }

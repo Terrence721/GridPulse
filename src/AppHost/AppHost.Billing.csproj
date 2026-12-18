@@ -19,8 +19,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Shared\GridPulse.Shared.csproj" />
-    <ProjectReference Include="..\grid-ops-console\grid-ops-console.csproj" />
-    <ProjectReference Include="..\customer-billing-console\customer-billing-console.csproj" />
   </ItemGroup>
 
 </Project>
