@@ -60,8 +60,8 @@ else {
   Write-Host ">>> Console not reachable at $consoleUrl - starting the GridPulse AppHost..." -ForegroundColor Cyan
   $startedByScript = $true
 
-  Write-Host ">>> Building src/AppHost (Release)..."
-  dotnet build src/AppHost -c Release --nologo
+  Write-Host ">>> Building src/AppHost/GridPulse.AppHost.csproj (Release)..."
+  dotnet build src/AppHost/GridPulse.AppHost.csproj -c Release --nologo
   if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
 
   $logDir = Join-Path $repoRoot "e2e/test-results"
@@ -69,7 +69,7 @@ else {
   $appHostLog = Join-Path $logDir "apphost.log"
 
   $appHostProcess = Start-Process -FilePath "dotnet" `
-      -ArgumentList @("run", "--project", "src/AppHost", "-c", "Release", "--no-build", "--no-launch-profile") `
+      -ArgumentList @("run", "--project", "src/AppHost/GridPulse.AppHost.csproj", "-c", "Release", "--no-build", "--no-launch-profile") `
       -WorkingDirectory $repoRoot -PassThru -NoNewWindow `
       -RedirectStandardOutput $appHostLog `
       -RedirectStandardError "$appHostLog.err"

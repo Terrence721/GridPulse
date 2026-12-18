@@ -58,7 +58,7 @@ jobs:
       - name: Install Aspire CLI
         run: |
           curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
-          export PATH="$HOME/.dotnet/tools:$PATH"
+          echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
 
       - name: Trust .NET development certificates
         # Aspire 17's DCP serves service endpoints over HTTPS with the shared
@@ -82,9 +82,9 @@ jobs:
         env:
           SSL_CERT_DIR: /usr/lib/ssl/certs:/home/runner/.aspnet/dev-certs/trust
         run: |
-          dotnet build src/AppHost -c Debug
+          dotnet build src/AppHost/GridPulse.AppHost.csproj -c Debug
           # Start AppHost as background process
-          dotnet run --project src/AppHost -c Debug > "$RUNNER_TEMP/apphost.log" 2>&1 &
+          dotnet run --project src/AppHost/GridPulse.AppHost.csproj -c Debug > "$RUNNER_TEMP/apphost.log" 2>&1 &
           APPHOST_PID=$!
           echo "AppHost PID: $APPHOST_PID"
 

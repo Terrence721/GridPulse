@@ -37,6 +37,10 @@ export default defineConfig(({ command, mode }) => {
     server: {
       port: 5109,
       strictPort: true,
+      // Allow billing.localhost for hostname-isolated dev runs
+      ...(command === 'serve' && {
+        allowedHosts: ['.localhost', '.127.0.0.1', 'host.docker.internal'],
+      }),
     },
   }
 })
