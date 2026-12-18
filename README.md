@@ -130,6 +130,28 @@ dashboard — the link prints in the console. Every service registers itself in
 
 Open [`GridPulse.code-workspace`](GridPulse.code-workspace) in VS Code for the configured dev experience (recommended extensions, `dotnet.defaultSolution` pointed at `GridPulse.slnx`, sane file/search excludes for `bin`/`obj`/`node_modules`).
 
+### Getting started — running the full stack locally, step by step
+
+1. **Confirm Docker Desktop's engine is running** (Postgres, Kafka, the Schema Registry, and Kafka UI run as Docker containers the Aspire CLI creates at startup). Quick sanity check: `docker run --rm postgres:16-alpine echo container-ok` should print `container-ok`. If the engine was down when a session tried to create containers, they silently never materialize, every service's `/health` fails, and the dashboard shows resources as **Running (Unhealthy)** — that failure can't heal in place, so the fix is a clean restart after the engine is confirmed up.
+2. **Start the stack.** From the repo root, either:
+   - `pwsh ./scripts/run-app.ps1` — foreground: runs a Postgres backup job, then `dotnet run` of the AppHost, and sweeps the session's containers + processes on exit or Ctrl+C; or
+   - `pwsh ./scripts/start-apphost-background.ps1` — unattended/background (what the Scheduled Task runs; logs to `%LOCALAPPDATA%\GridPulse\logs\apphost.log`).
+   - Plain `dotnet run --project src/AppHost` also works but has no backup job and no guaranteed cleanup.
+3. **Wait for readiness.** The console prints `Resource '<name>' is ready` per resource; the dashboard link also prints. Startup takes a couple of minutes — the two React dev servers (`yarn dev`) build slowest.
+4. **Verify health.** The dashboard's REST API isn't reliable; the per-run SQLite DB is the source of truth: `~/.aspire/dashboard/runs/<RunId>/dashboard.db` (find the newest `<RunId>`). Query `dashboard_resource_health_reports` — every row `status = 0` means healthy (a `NULL` just means that resource hadn't run a check yet). `dashboard_resource_urls` has the host-mapped URLs.
+5. **Open the app and log in.** Ports are stable across sessions (each service pins its own; only the Docker-container ports randomize per run):
+
+   | What | URL |
+   |------|-----|
+   | Duende Identity login | `https://localhost:7105/Account/Login` (plain-HTTP fallback `http://localhost:5105/Account/Login`) |
+   | Grid Operations console | `http://localhost:5107/` |
+   | Customer billing console | `http://localhost:5109/` |
+   | Grid Operations gateway | `http://localhost:5106/` (https `:7106`) |
+   | Customer billing gateway | `http://localhost:5108/` (https `:7108`) |
+
+   Dev-only demo accounts (seeded by `src/Identity/Pages/TestUsers.cs`, Development-environment only): `aisha.morrison` / `CustomerDemo!1` (customer role — the billing-console persona), `jordan.alvarez` / `DispatcherDemo!1` (dispatcher role — the grid-ops persona). If a page says "this page isn't working" but its port responds, it's usually a stale tab holding a dead connection from an earlier session — open a fresh tab.
+6. **Stop the stack.** `pwsh ./scripts/stop-app.ps1` (also runs automatically at the end of `run-app.ps1`); for the background mode, stop your launcher task and then sweep with `stop-app.ps1`.
+
 ### Dev-loop scripts
 
 [`scripts/`](scripts/) has a set of PowerShell helpers for the local dev loop, on top of the bare `dotnet run` above — see [`todo.md`](todo.md) for the full reasoning behind each:
