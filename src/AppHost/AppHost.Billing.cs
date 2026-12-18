@@ -169,7 +169,7 @@ public sealed partial class AppHostBilling
         }
 
         // ===================== END CLEANUP SWEEP =====================
-    }
+
         builder.Build().Run();
     }
 }
