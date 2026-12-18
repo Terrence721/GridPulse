@@ -6,7 +6,19 @@ using System.Reflection;
 
 public sealed partial class AppHostBilling
 {
-    public static void Configure(DistributedApplicationBuilder builder)
+    // Entry point for the standalone billing host (AppHost.Billing.exe, and `dotnet run`
+    // on AppHost.Billing.csproj). AppHost.cs's top-level Main no longer belongs to this
+    // project — see AppHost.Billing.csproj's EnableDefaultCompileItems=false — so this
+    // project must supply its own, or OutputType=Exe fails with CS5001.
+    // Configure() takes the builder instead of args (unlike OpsAppHost), so the builder
+    // is created here; Configure ends with builder.Build().Run().
+    public static void Main(string[] args)
+    {
+        var builder = Aspire.Hosting.DistributedApplication.CreateBuilder(args);
+        Configure(builder);
+    }
+
+    public static void Configure(IDistributedApplicationBuilder builder)
     {
 
         // The AppHost is a plain Microsoft.NET.Sdk project (Aspire 17), so services are added by
