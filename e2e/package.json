@@ -10,6 +10,7 @@
     "test:roles": "playwright test role-gating",
     "test:logout": "playwright test logout",
     "test:workorders": "playwright test work-orders-data",
+    "test:customerbilling": "playwright test customer-billing",
     "report": "playwright show-report"
   },
   "devDependencies": {
