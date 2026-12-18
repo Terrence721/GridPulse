@@ -358,17 +358,19 @@ public class AccountCustomerEndpointsTests : IClassFixture<AccountCustomerTestWe
             .Content.ReadFromJsonAsync<Account>(TestContext.Current.CancellationToken);
 
         // The startup seeder already registered MTR-100-Test St, so registering it again under
-        // this new account violates PK_Meters. The endpoint has no DbUpdateException handler,
-        // and the TestServer host propagates the unhandled exception to the caller instead of
-        // answering a 500, so the collision surfaces as the InMemory provider's
-        // duplicate-key ArgumentException here.
+        // this new account would violate PK_Meters. The endpoint now answers that collision
+        // itself with a 409 Conflict instead of letting the duplicate-key exception escape at
+        // SaveChanges. Left unhandled, that exception is returned as a 200 by the real host
+        // (the request wrote nothing) and rethrown by the TestServer, so this assertion also
+        // pins the regression.
         var duplicateRequest = new RegisterMeterRequest("MTR-100-Test St", account!.Id, "Test St", 100);
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => client.PostAsJsonAsync("/meters", duplicateRequest, TestContext.Current.CancellationToken));
+        var duplicateResponse = await client.PostAsJsonAsync("/meters", duplicateRequest, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Conflict, duplicateResponse.StatusCode);
+        Assert.Contains("MTR-100-Test St", await duplicateResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
 
         // The rejected insert left the seeder's row untouched: MTR-100-Test St still belongs
         // to the seeder's account, not to this one (the real PK constraint itself is proven
-        // relationally in AccountCustomerRelationalConstraintTests).
+        // relationally in AccountCustomerDbContextTests).
         var response = await client.GetAsync("/meters/MTR-100-Test St", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var meter = await response.Content.ReadFromJsonAsync<Meter>(TestContext.Current.CancellationToken);

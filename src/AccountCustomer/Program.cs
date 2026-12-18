@@ -98,6 +98,15 @@ meters.MapPost("", async (RegisterMeterRequest request, AccountCustomerDbContext
         return Results.BadRequest($"No account with id '{request.AccountId}' exists.");
     }
 
+    // MeterId is the primary key of Meters. Check before inserting so a collision is answered
+    // with a real client error instead of an unhandled duplicate-key exception at SaveChanges
+    // (which, on the real host, surfaces as a misleading 200 to a request that wrote nothing).
+    var meterExists = await db.Meters.AnyAsync(m => m.MeterId == request.MeterId, cancellationToken);
+    if (meterExists)
+    {
+        return Results.Conflict($"A meter with id '{request.MeterId}' is already registered.");
+    }
+
     var meter = new Meter { MeterId = request.MeterId, AccountId = request.AccountId, StreetName = request.StreetName, StreetNumber = request.StreetNumber };
     db.Meters.Add(meter);
     await db.SaveChangesAsync(cancellationToken);
