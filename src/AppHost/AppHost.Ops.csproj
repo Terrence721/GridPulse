@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AspireUseCliBundle>true</AspireUseCliBundle>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <UserSecretsId>d8da8649-5fdc-4c9a-9a1b-a48ce9233d7c</UserSecretsId>
   </PropertyGroup>
 
@@ -19,8 +20,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The only source this project compiles. src/AppHost holds three AppHost
+         projects (combined, ops, billing), so the SDK's default "every .cs under
+         the project directory" glob would pull all three hosts into each one:
+         duplicate entry points in the combined host, and a host whose Main is
+         AppHost.cs's graph while its name says ops. -->
+    <Compile Include="AppHost.Ops.cs" />
     <ProjectReference Include="..\Shared\GridPulse.Shared.csproj" />
-    <ProjectReference Include="..\grid-ops-console\grid-ops-console.csproj" />
   </ItemGroup>
 
 </Project>

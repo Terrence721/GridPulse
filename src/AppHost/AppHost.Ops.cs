@@ -5,6 +5,15 @@ using System.Reflection;
 
 public static class OpsAppHost
 {
+    // Entry point for the standalone ops host (AppHost.Ops.exe, and `dotnet run` on
+    // AppHost.Ops.csproj). AppHost.cs's top-level Main no longer belongs to this
+    // project — see AppHost.Ops.csproj's EnableDefaultCompileItems=false — so this
+    // project must supply its own, or OutputType=Exe fails with CS5001.
+    // Having a real Main here is also what makes isStandaloneAppHost below true when
+    // this assembly is launched directly, and false when the graph is built inside
+    // the test host's process.
+    public static void Main(string[] args) => Configure(args);
+
     public static void Configure(string[] args)
     {
         var builder = DistributedApplication.CreateBuilder(args);
