@@ -1,0 +1,10 @@
+{
+  "platformOptions": {
+    "exitProcessOnUnhandledException": true
+  },
+  "commandLineOptions": {
+    "hangdump": true,
+    "hangdump-timeout": "10m",
+    "hangdump-type": "Mini"
+  }
+}
