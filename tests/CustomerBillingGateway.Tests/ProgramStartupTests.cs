@@ -78,7 +78,13 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingIdentityHttpsEndpoint_StartsWithTolerantAuth()
     {
-        var result = await LaunchAsync(without: ["services__identity__https__0"]);
+        // 60_000 rather than the 20_000 default and a port-0 listener, the same hardening as
+        // FullyConfiguredStartup above: reaching Kestrel can lag past the default deadline on
+        // a loaded machine, and the app's default listen address can collide with a busy port.
+        var result = await LaunchAsync(
+            without: ["services__identity__https__0"],
+            listenOn: "http://127.0.0.1:0",
+            timeoutMs: 60_000);
 
         // Process starts gracefully - AddApiAuthentication falls back to no auth schemes
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");

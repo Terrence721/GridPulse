@@ -81,8 +81,12 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task ProductionStart_OnTheCommittedPlaceholderSecret_RefusesToStart()
     {
+        // 60_000 rather than the 20_000 default: the refusal is a synchronous return 1, so
+        // nothing lags except process start and host teardown on a loaded machine, which
+        // flaked this test in CI (same slack as MissingSecret above).
         var result = await LaunchAsync(
-            overrides: new Dictionary<string, string> { ["SmokeTestClient__Secret"] = SecretPlaceholders.IdentitySmokeTestClientSecret });
+            overrides: new Dictionary<string, string> { ["SmokeTestClient__Secret"] = SecretPlaceholders.IdentitySmokeTestClientSecret },
+            timeoutMs: 60_000);
 
         Assert.Equal(1, AssertExited(result));
         Assert.Contains("Startup refused: Identity is running on the committed smoke-test client-secret placeholder.", result.StandardError);
