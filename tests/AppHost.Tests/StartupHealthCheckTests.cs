@@ -237,8 +237,11 @@ public sealed class StartupHealthCheckTests
     }
 
     /// <summary>
-    /// Verifies the AccountCustomer endpoint is accessible after AppHost startup.
-    /// Uses build-only inspection to confirm the endpoint is configured.
+    /// Verifies the AccountCustomer resource is reachable after AppHost startup.
+    /// Build-only inspection confirms the resource is present and carries a health-check
+    /// annotation. account-customer declares no WithHttpEndpoint in AppHost.cs, so there is
+    /// no model-level EndpointAnnotation: its http listener (the one WithHttpHealthCheck
+    /// probes) is the DCP-injected default, which Aspire does not surface on the model.
     /// </summary>
     [Fact]
     public async Task AccountCustomerEndpoint_IsAccessibleAfterAppHostStart()
@@ -251,13 +254,19 @@ public sealed class StartupHealthCheckTests
         var accountCustomer = FindResource(resources, "account-customer");
         Assert.True(accountCustomer is not null);
 
-        // Check for endpoint annotation
-        var hasEndpoint = HasEndpointAnnotation(accountCustomer, port: 80, isProxied: false);
-        Assert.True(hasEndpoint);
+        // The resource has no WithHttpEndpoint, so no EndpointAnnotation exists; its
+        // reachability comes from the DCP-injected http endpoint that the health check probes.
+        Assert.True(HasHealthCheckAnnotation(accountCustomer),
+            "account-customer should carry a health-check annotation");
+        Assert.False(HasEndpointAnnotation(accountCustomer, port: 80, isProxied: false),
+            "account-customer declares no host-mapped http endpoint; the http listener is DCP-injected");
     }
 
     /// <summary>
-    /// Verifies the identity endpoint is accessible after AppHost startup.
+    /// Verifies the identity resource is reachable after AppHost startup.
+    /// Same shape as the account-customer check: identity declares no WithHttpEndpoint in
+    /// AppHost.cs, so its http listener is the DCP-injected default and no model-level
+    /// EndpointAnnotation exists.
     /// </summary>
     [Fact]
     public async Task IdentityEndpoint_IsAccessibleAfterAppHostStart()
@@ -270,9 +279,10 @@ public sealed class StartupHealthCheckTests
         var identity = FindResource(resources, "identity");
         Assert.True(identity is not null);
 
-        // Check for endpoint annotation
-        var hasEndpoint = HasEndpointAnnotation(identity, port: 80, isProxied: false);
-        Assert.True(hasEndpoint);
+        Assert.True(HasHealthCheckAnnotation(identity),
+            "identity should carry a health-check annotation");
+        Assert.False(HasEndpointAnnotation(identity, port: 80, isProxied: false),
+            "identity declares no host-mapped http endpoint; the http listener is DCP-injected");
     }
 
     /// <summary>

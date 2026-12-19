@@ -26,7 +26,7 @@ $backupJob = Start-Job -FilePath (Join-Path $scriptDir "backup-postgres.ps1") -A
 
 Push-Location $appHostDir
 try {
-    dotnet run --no-launch-profile
+    dotnet run --no-launch-profile --project GridPulse.AppHost.csproj
 }
 finally {
     Pop-Location

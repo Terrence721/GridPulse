@@ -28,7 +28,7 @@ try {
     # interactive runs and corrupting this append-only log with mixed
     # encodings. Explicit here means it's the same regardless of how this
     # script is invoked.
-    dotnet run --no-launch-profile *>&1 | Out-File -FilePath $logPath -Append -Encoding utf8
+    dotnet run --no-launch-profile --project GridPulse.AppHost.csproj *>&1 | Out-File -FilePath $logPath -Append -Encoding utf8
 }
 finally {
     Pop-Location
