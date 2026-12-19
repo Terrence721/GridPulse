@@ -7,17 +7,6 @@ using GridPulse.Shared;
 namespace GridPulse.AppHost.Tests;
 
 /// <summary>
-/// Unused collection definition that previously bootstrapped the full Aspire graph
-/// (DCP + Docker) for every test in <c>tests/AppHost.Tests</c>. All test assertions
-/// have been moved to fixture-independent checks or the Playwright e2e suite under
-/// <c>e2e/</c>. Kept only in case the collection is re-introduced, but currently
-/// maintained-free to avoid the overhead of stood-up Docker compose on every test run.
-/// </summary>
-public sealed class AppHostCollection : ICollectionFixture<AppHostAppFixture>
-{
-}
-
-/// <summary>
 /// Shared fixture that boots the entire GridPulse Aspire distributed app for E2E integration tests.
 /// - Creates, starts, and awaits healthy/ready state on all resources.
 /// - Exposes helper properties for each downstream client (HTTP, Kafka, schema registry, identity, gateway).

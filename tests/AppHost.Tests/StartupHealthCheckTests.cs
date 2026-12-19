@@ -5,23 +5,13 @@ using Xunit;
 
 namespace GridPulse.AppHost.Tests;
 
-/// <summary>
-/// Collection definition for standalone-aware test fixtures.
-/// Currently defined but not actively used — each test independently creates its
-/// builder via DistributedApplicationTestingBuilder.CreateAsync (build-only inspection,
-/// no Docker compose stand-up), so there's no shared collection to bind to.
-/// Kept in case the collection is re-introduced later.
-/// </summary>
-[CollectionDefinition("StandaloneAwareCollection")]
-public sealed class StandaloneAwareCollection : ICollectionFixture<AppHostAppFixture> { }
-
 public sealed class StartupHealthCheckTests
 {
-    // We do NOT use [Collection("AppHostCollection")] / IClassFixture<AppHostAppFixture>
-    // because that brings up the full Aspire graph (DCP + Docker) on every test run,
-    // which OOMs the 16 GB host and flakes health-check warmup. Instead, each test
-    // independently creates the builder via DistributedApplicationTestingBuilder.CreateAsync,
-    // which inspects the model without starting resources.
+    // This suite deliberately uses no shared Aspire host fixture, because bringing up the
+    // full graph (DCP + Docker) on every test run OOMs the 16 GB host and flakes health-check
+    // warmup. Instead, each test independently creates the builder via
+    // DistributedApplicationTestingBuilder.CreateAsync, which inspects the model without
+    // starting resources.
 
     #region Helpers
 
