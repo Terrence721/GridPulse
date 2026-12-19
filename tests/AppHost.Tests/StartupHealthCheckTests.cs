@@ -28,25 +28,40 @@ public sealed class StartupHealthCheckTests
     }
 
     /// <summary>
-    /// Gets environment variable key/value pairs from a resource at build time,
-    /// without standing up the runtime. Works when the resource implements
-    /// IResourceWithEnvironment (most Aspire resources do).
+    /// Resolves only the requested environment variables without waiting for unrelated
+    /// runtime endpoint references, which are unavailable when the application is not started.
     /// </summary>
-    private static async IAsyncEnumerable<KeyValuePair<string, string?>> GetEnvVars(
+    private static async Task<Dictionary<string, string?>> GetEnvVars(
         IResourceWithEnvironment resource,
-        DistributedApplicationOperation operation)
+        DistributedApplicationExecutionContext executionContext,
+        params string[] names)
     {
-#pragma warning disable CS0618 // Retained for build-time model inspection until Aspire migration is complete.
-        var environmentVariables = await resource.GetEnvironmentVariableValuesAsync(operation);
-#pragma warning restore CS0618
-
-        if (environmentVariables is { } ev)
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var values = new Dictionary<string, object>();
+        var context = new EnvironmentCallbackContext(executionContext, resource, values, timeout.Token);
+        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
         {
-            foreach (var pair in ev)
-            {
-                yield return new KeyValuePair<string, string?>(pair.Key, pair.Value);
-            }
+            await annotation.Callback(context).WaitAsync(timeout.Token);
         }
+
+        var result = new Dictionary<string, string?>();
+        foreach (var name in names)
+            if (values.TryGetValue(name, out var value))
+                result[name] = await ResolveValue(value, timeout.Token).WaitAsync(timeout.Token);
+
+        return result;
+    }
+
+    private static async Task<string?> ResolveValue(object value, CancellationToken cancellationToken)
+    {
+        return value switch
+        {
+            string text => text,
+            IValueProvider provider => await provider.GetValueAsync(cancellationToken),
+            null => null,
+            _ => throw new InvalidOperationException($"Unexpected environment value type: {value.GetType().Name}")
+        };
     }
 
     /// <summary>
@@ -86,18 +101,6 @@ public sealed class StartupHealthCheckTests
     }
 
     /// <summary>
-    /// Checks whether a ParameterResource annotation has Secret=true.
-    /// ParameterResource is a concrete annotation type with a boolean Secret property.
-    /// </summary>
-    private static bool HasSecretOnParameterResource(IResourceAnnotation annotation)
-    {
-        if (annotation is not ParameterResource parameterRes)
-            return false;
-        // ParameterResource has a Secret boolean property
-        return parameterRes.Secret;
-    }
-
-    /// <summary>
     /// Checks whether a resource has an EndpointAnnotation with specific port and IsProxied value.
     /// Uses reflection-safe property access since the exact annotation type may vary.
     /// </summary>
@@ -115,25 +118,6 @@ public sealed class StartupHealthCheckTests
     }
 
     /// <summary>
-    /// Checks whether a resource has a ContainerImageAnnotation with expected registry/image/tag.
-    /// </summary>
-    private static bool HasContainerImageAnnotation(IResource resource,
-        string expectedRegistry, string expectedImage, string expectedTag)
-    {
-        return resource.Annotations
-            .OfType<ContainerImageAnnotation>()
-            .Any(ann =>
-            {
-                var registry = ann.GetType().GetProperty("Registry")?.GetValue(ann) as string;
-                var image = ann.GetType().GetProperty("Image")?.GetValue(ann) as string;
-                var tag = ann.GetType().GetProperty("Tag")?.GetValue(ann) as string;
-                return registry == expectedRegistry &&
-                       image == expectedImage &&
-                       tag == expectedTag;
-            });
-    }
-
-    /// <summary>
     /// Checks whether a resource has a WaitAnnotation with the expected WaitType.
     /// </summary>
     private static bool HasWaitAnnotation(IResource resource, WaitType expectedWaitType)
@@ -146,6 +130,26 @@ public sealed class StartupHealthCheckTests
     #endregion
 
     #region Tests
+
+    [Fact]
+    public async Task GetEnvVars_ResolvesOnlyRequestedValues()
+    {
+        var resource = new ContainerResource("test");
+        resource.Annotations.Add(new EnvironmentCallbackAnnotation(context =>
+        {
+            context.EnvironmentVariables["requested"] = "value";
+            context.EnvironmentVariables["unallocated"] = new EndpointReference(resource, "http");
+        }));
+
+        var envVars = await GetEnvVars(
+            resource,
+            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run),
+            "requested",
+            "missing");
+
+        Assert.Single(envVars);
+        Assert.Equal("value", envVars["requested"]);
+    }
 
     /// <summary>
     /// Verifies the AppHost builds successfully and all key resources are configured.
@@ -299,10 +303,7 @@ public sealed class StartupHealthCheckTests
     }
 
     /// <summary>
-    /// Verifies the schema registry endpoint is accessible after AppHost startup.
-    /// Schema registry may return 200 or 404 for /health; we at minimum expect a valid HTTP response.
-    /// Schema registry has WithHttpEndpoint(targetPort: 8081, name: "http") with isProxied true
-    /// (default, not explicitly set) since it is served behind the Aspire dev certificate proxy.
+    /// Verifies the schema registry's configured target endpoint without starting the AppHost.
     /// </summary>
     [Fact]
     public async Task SchemaRegistryEndpoint_IsAccessibleAfterAppHostStart()
@@ -315,12 +316,8 @@ public sealed class StartupHealthCheckTests
         var schemaRegistry = FindResource(resources, "schema-registry");
         Assert.True(schemaRegistry is not null);
 
-        // Check for endpoint annotation. Schema registry has WithHttpEndpoint(targetPort: 8081, name: "http")
-        // The isProxied value depends on the endpoint configuration; we verify the port and that
-        // an endpoint annotation exists with the expected port 8081.
-        var hasEndpoint = HasEndpointAnnotation(schemaRegistry, port: 8081, isProxied: true);
-        Assert.True(hasEndpoint,
-            "schema-registry should have EndpointAnnotation with Port=8081 and IsProxied=true");
+        Assert.Contains(schemaRegistry.Annotations.OfType<EndpointAnnotation>(),
+            endpoint => endpoint.Name == "http" && endpoint.TargetPort == 8081 && endpoint.IsProxied);
     }
 
     /// <summary>
@@ -345,8 +342,8 @@ public sealed class StartupHealthCheckTests
         var meterSimulatorWithEnvironment = Assert.IsAssignableFrom<IResourceWithEnvironment>(meterSimulator);
         var envVars = await GetEnvVars(
             meterSimulatorWithEnvironment,
-            DistributedApplicationOperation.Run).ToDictionaryAsync(
-                cancellationToken: TestContext.Current.CancellationToken);
+            builder.ExecutionContext,
+            "MeterSimulator__SmokeTest");
 
         var smokeTestVar = envVars.FirstOrDefault(kv => kv.Key == "MeterSimulator__SmokeTest");
         Assert.True(smokeTestVar.Value == "true");
@@ -369,8 +366,9 @@ public sealed class StartupHealthCheckTests
         var notificationServiceWithEnvironment = Assert.IsAssignableFrom<IResourceWithEnvironment>(notificationService);
         var envVars = await GetEnvVars(
             notificationServiceWithEnvironment,
-            DistributedApplicationOperation.Run).ToDictionaryAsync(
-                cancellationToken: TestContext.Current.CancellationToken);
+            builder.ExecutionContext,
+            "Webhook__AllowedHosts",
+            "Webhook__SigningSecret");
 
         // notification-service has:
         //   .WithEnvironment("Webhook__AllowedHosts", notificationWebhookAllowedHosts)
@@ -402,8 +400,10 @@ public sealed class StartupHealthCheckTests
         var accountCustomerWithEnvironment = Assert.IsAssignableFrom<IResourceWithEnvironment>(accountCustomer);
         var envVars = await GetEnvVars(
             accountCustomerWithEnvironment,
-            DistributedApplicationOperation.Run).ToDictionaryAsync(
-                cancellationToken: TestContext.Current.CancellationToken);
+            builder.ExecutionContext,
+            "AccountSeed__StreetName",
+            "AccountSeed__StartingAddress",
+            "AccountSeed__BuildingsPerSide");
 
         // account-customer has:
         //   .WithEnvironment("AccountSeed__StreetName", streetName)
@@ -543,61 +543,9 @@ public sealed class StartupHealthCheckTests
         foreach (var expectedName in expectedSecretNames)
         {
             var resource = FindResource(resources, expectedName);
-            Assert.True(resource is not null, "");
-
-            // Each secret parameter should have a ParameterResource annotation with Secret=true
-            var hasSecret = resource.Annotations
-                .OfType<ParameterResource>()
-                .Any(static parameter => parameter.Secret);
-
-            // Try the ParameterResource type directly
-            var hasParameterSecret = resource.Annotations
-                .OfType<ParameterResource>()
-                .Any(static parameter => parameter.Secret);
-
-            if (!hasParameterSecret)
-            {
-                // Fallback: check via reflection on any annotation
-                hasSecret = resource.Annotations
-                    .Any(static ann =>
-                    {
-                        try
-                        {
-                            foreach (var prop in ann.GetType().GetProperties())
-                            {
-                                if (prop.Name.Equals("Secret", StringComparison.OrdinalIgnoreCase)
-                                    && prop.GetValue(ann) is bool bb && bb)
-                                    return true;
-                            }
-                        }
-                        catch { }
-                        return false;
-                    });
-            }
-
-            Assert.True(hasSecret ||
-                        HasSecretViaReflection(resource),
-                        $"Parameter resource '{expectedName}' should have Secret=true on its ParameterResource annotation");
+            var parameter = Assert.IsType<ParameterResource>(resource);
+            Assert.True(parameter.Secret, $"Parameter resource '{expectedName}' should have Secret=true");
         }
-    }
-
-    private static bool HasSecretViaReflection(IResource resource)
-    {
-        return resource.Annotations
-            .Any(ann =>
-            {
-                try
-                {
-                    foreach (var prop in ann.GetType().GetProperties())
-                    {
-                        if (prop.Name.Equals("Secret", StringComparison.OrdinalIgnoreCase)
-                            && prop.GetValue(ann) is bool b && b)
-                            return true;
-                    }
-                }
-                catch { }
-                return false;
-            });
     }
 
     /// <summary>
@@ -624,14 +572,8 @@ public sealed class StartupHealthCheckTests
         foreach (var expectedName in expectedNonSecretNames)
         {
             var resource = FindResource(resources, expectedName);
-            Assert.True(resource is not null, "");
-
-            // Non-secret params should NOT have Secret=true
-            var hasSecret = resource.Annotations
-                .OfType<ParameterResource>()
-                .Any(ann => ann.Secret);
-
-            Assert.False(hasSecret,
+            var parameter = Assert.IsType<ParameterResource>(resource);
+            Assert.False(parameter.Secret,
                 $"Parameter resource '{expectedName}' should NOT have Secret=true (it is a non-secret parameter)");
         }
     }
@@ -651,14 +593,9 @@ public sealed class StartupHealthCheckTests
         var schemaRegistry = FindResource(resources, "schema-registry");
         Assert.True(schemaRegistry is not null, "");
 
-        // schema-registry was configured as:
-        // .AddContainer("schema-registry", "confluentinc/cp-schema-registry", "8.3.1")
-        // with ContainerImageAnnotation(Registry, Image, Tag, SHA256)
-        var hasImage = HasContainerImageAnnotation(schemaRegistry,
-            "confluentinc", "cp-schema-registry", "8.3.1");
-
-        Assert.True(hasImage,
-            "schema-registry should have a ContainerImageAnnotation with Registry=confluentinc, Image=cp-schema-registry, Tag=8.3.1");
+        var image = Assert.Single(schemaRegistry.Annotations.OfType<ContainerImageAnnotation>());
+        Assert.Equal("confluentinc/cp-schema-registry", image.Image);
+        Assert.Equal("8.3.1", image.Tag);
     }
 
     /// <summary>
@@ -718,44 +655,21 @@ public sealed class StartupHealthCheckTests
         var kafka = FindResource(resources, "kafka");
         Assert.True(kafka is not null);
 
-        static bool HasExpectedRuntimeArgs(IResource resource)
+        static async Task AssertRuntimeArgs(IResource resource)
         {
-            foreach (var annotation in resource.Annotations)
+            var args = new List<object>();
+            var token = TestContext.Current.CancellationToken;
+            var context = new ContainerRuntimeArgsCallbackContext(args, token);
+            foreach (var annotation in resource.Annotations.OfType<ContainerRuntimeArgsCallbackAnnotation>())
             {
-                if (!annotation.GetType().Name.Contains("ContainerRuntimeArgs", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var argsProperty = annotation.GetType().GetProperty("Args")
-                    ?? annotation.GetType().GetProperty("Arguments")
-                    ?? annotation.GetType().GetProperty("RuntimeArgs");
-
-                if (argsProperty?.GetValue(annotation) is System.Collections.IEnumerable args)
-                {
-                    var values = args.Cast<object>().Select(value => value?.ToString()).ToArray();
-                    if (values.Contains("--cpus=1.0") && values.Contains("--memory=1g"))
-                    {
-                        return true;
-                    }
-                }
-
-                var cpuProperty = annotation.GetType().GetProperty("Cpu");
-                var memoryProperty = annotation.GetType().GetProperty("Memory");
-                if ((cpuProperty?.GetValue(annotation)?.ToString() ?? "") == "1.0" &&
-                    (memoryProperty?.GetValue(annotation)?.ToString() ?? "") == "1g")
-                {
-                    return true;
-                }
+                await annotation.Callback(context);
             }
-
-            return false;
+            Assert.Contains("--cpus=1.0", args);
+            Assert.Contains("--memory=1g", args);
         }
 
-        Assert.True(HasExpectedRuntimeArgs(postgres),
-            "postgres should have container runtime args --cpus=1.0 and --memory=1g");
-        Assert.True(HasExpectedRuntimeArgs(kafka),
-            "kafka should have container runtime args --cpus=1.0 and --memory=1g");
+        await AssertRuntimeArgs(postgres);
+        await AssertRuntimeArgs(kafka);
     }
 
     #endregion
