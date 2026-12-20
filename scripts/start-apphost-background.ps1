@@ -14,6 +14,17 @@ $logDir = "$env:LOCALAPPDATA\GridPulse\logs"
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $logPath = Join-Path $logDir "apphost.log"
 
+# Pre-launch sweep: run-app.ps1 and this script only run stop-app.ps1 from
+# their OWN exit paths. If a previous launcher was killed before its finally
+# completed (a VS Code restart ending this session's background tasks, a
+# forced process kill, ...), that sweep never ran and its dotnet/node/dcp
+# processes and Docker containers leaked - contaminating this session's
+# memory baseline and health signals. Sweeping first guarantees every session
+# starts clean, which is the original design intent of the finally-run sweep.
+# stop-app.ps1 is idempotent ("No GridPulse processes found" is a no-op), so
+# re-launching over an already-running stack just re-stops and re-starts it.
+& (Join-Path $scriptDir "stop-app.ps1") *>&1 | Out-File -FilePath $logPath -Append -Encoding utf8
+
 # Same reasoning as run-app.ps1: captures Postgres's state as of the end of
 # the previous session before this one's writes begin, as a background job so
 # it never delays the dotnet run below.
