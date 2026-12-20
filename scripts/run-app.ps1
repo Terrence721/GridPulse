@@ -14,6 +14,14 @@ $appHostDir = Join-Path $repoRoot "src\AppHost"
 
 Write-Host "Starting GridPulse AppHost. Press Ctrl+C to stop (cleanup runs automatically)." -ForegroundColor Cyan
 
+# Pre-launch sweep: the exit-path stop-app.ps1 below only runs if THIS
+# invocation gets to exit. A previous launcher killed before its finally
+# completed leaks its processes/containers - sweeping first guarantees every
+# session starts clean. stop-app.ps1 is idempotent, so re-running over a
+# healthy stack just re-stops and re-starts it.
+Write-Host "Sweeping stale GridPulse processes/containers from a previous session..." -ForegroundColor Cyan
+& (Join-Path $scriptDir "stop-app.ps1")
+
 # Captures Postgres's state as of the end of the previous session before this
 # one's writes begin - see backup-postgres.ps1 for why startup, not shutdown.
 # Runs as a job so it never delays the foreground dotnet run below. -RepoRoot
