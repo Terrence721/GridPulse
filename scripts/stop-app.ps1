@@ -64,8 +64,14 @@ catch {
 if ($allProcesses) {
     try {
         $repoRootLower = $repoRoot.ToLowerInvariant()
+        # The split hosts (AppHost.Ops.exe / AppHost.Billing.exe) don't match
+        # "GridPulse.*.exe", so name them explicitly - same reasoning as the
+        # combined host's own native exe above: a force-killed split host still
+        # has to be found by the sweep.
         $anchors = $allProcesses | Where-Object {
-            ($_.Name -eq "dotnet.exe" -or $_.Name -eq "node.exe" -or $_.Name -like "GridPulse.*.exe") -and
+            ($_.Name -eq "dotnet.exe" -or $_.Name -eq "node.exe" -or
+             $_.Name -like "GridPulse.*.exe" -or $_.Name -eq "AppHost.Ops.exe" -or
+             $_.Name -eq "AppHost.Billing.exe") -and
             $_.CommandLine -and
             $_.CommandLine.ToLowerInvariant().Contains($repoRootLower)
         }

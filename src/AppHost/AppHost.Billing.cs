@@ -87,28 +87,63 @@ public sealed partial class AppHostBilling
             .WithHttpHealthCheck(path: "/health", endpointName: "http")
             .WithEnvironment("SmokeTestClient__Secret", "SmokeTestSecretValue")
             .WithEnvironment("M2MClient__Secret", "M2MSecretValue")
-            .WithEnvironment("ConsoleClient__Origin", "http://localhost:5107")
-            .WithEnvironment("CustomerClient__Origin", "http://localhost:5109");
+            .WithEnvironment("ConsoleClient__Origin", "http://ops.localhost:5107")
+            .WithEnvironment("CustomerClient__Origin", "http://billing.localhost:5109");
 
         // ===================== END SHARED INFRASTRUCTURE =====================
 
         // Account/Customer services
         var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
             .WithReference(accountsDb)
+            .WaitFor(accountsDb)
             .WithReference(identity)
+            .WaitFor(identity)
+            .WithHttpHealthCheck(path: "/health", endpointName: "http")
             .WithEnvironment("AccountSeed__City", "DemoCity")
             .WithEnvironment("AccountSeed__ZipCode", "12345")
             .WithEnvironment("AccountSeed__StreetName", "Michigan Ave")
+            .WithEnvironment("AccountSeed__StartingAddress", "100")
+            .WithEnvironment("AccountSeed__BuildingsPerSide", "5")
             .WithEnvironment("AccountSeed__StreetNumber", "100")
             .WithEnvironment("AccountSeed__Description", "Test account")
-            .WithEnvironment("AccountSeed__Enabled", "true");
+            .WithEnvironment("AccountSeed__Enabled", "true")
+            // [Required] in AccountSeedOptions: without it the app fails startup options
+            // validation and exits before app.Run() (Program.cs 'return 1'). The unified
+            // host's default webhook target; the notification-service consumes it via Kafka.
+            .WithEnvironment("AccountSeed__NotificationWebhookUrl", "http://localhost:9999/webhook");
 
         // Usage Aggregation
         var usageAggregation = builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
             .WithReference(gridpulseDb)
+            .WaitFor(gridpulseDb)
             .WithReference(kafka)
-            .WithEnvironment("services__schema-registry__http__0", schemaRegistry.GetEndpoint("http"))
+            .WaitFor(kafka)
+            .WithReference(schemaRegistry.GetEndpoint("http"))
+            .WaitFor(schemaRegistry)
             .WithReference(identity)
+            .WaitFor(identity)
+            .WithHttpHealthCheck(path: "/health", endpointName: "http")
+            .WithEnvironment("services__schema-registry__http__0", schemaRegistry.GetEndpoint("http"))
+            .WithEnvironment("Stripe__SecretKey", "sk_test_demo")
+            .WithEnvironment("Stripe__WebhookSigningSecret", "whsec_demo")
+            .WithEnvironment("services__identity__http__0", identity.GetEndpoint("http"))
+            .WithEnvironment("services__identity__https__0", identity.GetEndpoint("https"));
+
+        // Billing service: same wiring the unified host (AppHost.cs) gives it. The bare
+        // declaration was why invoices never loaded — Program.cs reads
+        // services:schema-registry:http:0 and the identity endpoints from configuration,
+        // and those keys only land in the service's environment when the references are
+        // declared here.
+        var billing = builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj")
+            .WithReference(gridpulseDb)
+            .WaitFor(gridpulseDb)
+            .WithReference(kafka)
+            .WaitFor(kafka)
+            .WithReference(schemaRegistry.GetEndpoint("http"))
+            .WaitFor(schemaRegistry)
+            .WithReference(identity)
+            .WaitFor(identity)
+            .WithHttpHealthCheck(path: "/health", endpointName: "http")
             .WithEnvironment("Stripe__SecretKey", "sk_test_demo")
             .WithEnvironment("Stripe__WebhookSigningSecret", "whsec_demo")
             .WithEnvironment("services__identity__http__0", identity.GetEndpoint("http"))
@@ -116,14 +151,16 @@ public sealed partial class AppHostBilling
 
         // ===================== GATEWAYS & CONSOLES (Billing-side only) =====================
 
-        var billing = builder.AddDotnetProject("billing", "../Billing/GridPulse.Billing.csproj");
-
         // Customer Billing Gateway - http endpoint on 5108; served at hostname billing.localhost:5109
         var customerBillingGateway = builder.AddDotnetProject("customer-billing-gateway", "../CustomerBillingGateway/GridPulse.CustomerBillingGateway.csproj")
             .WithReference(billing)
+            .WaitFor(billing)
             .WithReference(usageAggregation)
+            .WaitFor(usageAggregation)
             .WithReference(accountCustomer)
+            .WaitFor(accountCustomer)
             .WithReference(identity)
+            .WaitFor(identity)
             .WithReference(kafka)
             .WithEnvironment("services__schema-registry__http__0", schemaRegistry.GetEndpoint("http"))
             .WithHttpEndpoint(port: 5108, targetPort: 5108, isProxied: false)
@@ -139,7 +176,7 @@ public sealed partial class AppHostBilling
             .WithHttpEndpoint(port: 5109, targetPort: 5109, isProxied: false)
             .WithEnvironment("VITE_GATEWAY_URL", customerBillingGateway.GetEndpoint("http"))
             .WithEnvironment("VITE_IDENTITY_URL", identity.GetEndpoint("https"))
-            .WithEnvironment("VITE_CUSTOMER_ORIGIN", "http://localhost:5109")
+            .WithEnvironment("VITE_CUSTOMER_ORIGIN", "http://billing.localhost:5109")
             .WithReference(customerBillingGateway)
             .WaitFor(customerBillingGateway);
 

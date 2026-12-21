@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test'
 // boot the Aspire graph itself - that is intentionally left to the developer
 // (`dotnet run --project src/AppHost/GridPulse.AppHost.csproj`) because standing up the full stack from
 // the test runner OOMs a 16 GB host.
-const CONSOLE_URL = process.env.E2E_CONSOLE_URL ?? 'http://localhost:5107'
+const CONSOLE_URL = process.env.E2E_CONSOLE_URL ?? 'http://ops.localhost:5107'
 
 export default defineConfig({
   testDir: './tests',

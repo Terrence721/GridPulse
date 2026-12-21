@@ -30,6 +30,8 @@ src/grid-ops-console/dist/
 .vite/
 # Vitest `--coverage` output (c8/istanbul reports), regenerated per run
 coverage/
+# Playwright e2e output (test-results/ from `outputDir`), regenerated per run
+test-results/
 *.tsbuildinfo
 npm-debug.log*
 yarn-error.log*

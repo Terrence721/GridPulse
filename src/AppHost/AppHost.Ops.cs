@@ -89,12 +89,55 @@ public static class OpsAppHost
 
         // ===================== END SHARED INFRASTRUCTURE =====================
 
+        // Account/Customer services - declared here (before the ops gateways) because the
+        // grid-operations data service below waits on it. No ordering dependency of its own:
+        // it only needs accountsDb and identity, both above.
+        var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
+            .WithReference(accountsDb)
+            .WithReference(identity)
+            .WithEnvironment("AccountSeed__City", "Lansing")
+            .WithEnvironment("AccountSeed__ZipCode", "48933")
+            .WithEnvironment("AccountSeed__StreetName", "Michigan Ave")
+            .WithEnvironment("AccountSeed__StartingAddress", "100")
+            .WithEnvironment("AccountSeed__BuildingsPerSide", "5")
+            .WithEnvironment("AccountSeed__StreetNumber", "100")
+            .WithEnvironment("AccountSeed__Description", "Test account")
+            .WithEnvironment("AccountSeed__NotificationWebhookUrl", "http://localhost:9999/webhook")
+            .WithEnvironment("AccountSeed__Enabled", "true");
+
         // ===================== GATEWAYS & CONSOLES (Ops-side only) =====================
+
+        // Grid Operations data service - the gateway's typed client dials the DCP hostname
+        // `http://grid-operations`, which only resolves while this resource is in the graph.
+        // Without it every /api/* proxy hop from the gateway fails (HttpRequestException -> 500),
+        // so the Outages page stays on "Loading outages...". Mirrors AppHost.cs's declaration.
+        var gridOperations = builder.AddDotnetProject("grid-operations", "../GridOperations/GridPulse.GridOperations.csproj")
+            .WithReference(gridOperationsDb)
+            .WaitFor(gridOperationsDb)
+            .WithReference(kafka)
+            .WaitFor(kafka)
+            .WithReference(schemaRegistry.GetEndpoint("http"))
+            .WaitFor(schemaRegistry)
+            .WithReference(accountCustomer)
+            .WaitFor(accountCustomer)
+            .WithReference(identity)
+            .WaitFor(identity)
+            .WithHttpHealthCheck(path: "/health", endpointName: "http")
+            .WithEnvironment("M2MClient__Secret", "M2MSecretValue")
+            .WithEnvironment("WorkOrderSeed__Enabled", "true")
+            .WithEnvironment("WorkOrderSeed__HazardType", "VegetationContact")
+            .WithEnvironment("WorkOrderSeed__StreetName", "Michigan Ave")
+            .WithEnvironment("WorkOrderSeed__StreetNumber", "100")
+            .WithEnvironment("WorkOrderSeed__Description", "Vegetation contact: a branch is brushing a live conductor near the transformer.")
+            .WithEnvironment("WorkOrderSeed__AssignedCrew", "Crew1");
 
         // Grid Operations Gateway - no http endpoint declared; served at hostname ops.localhost:5107
         var gridOperationsGateway = builder.AddDotnetProject("grid-operations-gateway", "../GridOperationsGateway/GridPulse.GridOperationsGateway.csproj")
+            .WithReference(gridOperations)
+            .WaitFor(gridOperations)
             .WithReference(kafka)
-            .WithEnvironment("SchemaRegistry__Url", schemaRegistry.GetEndpoint("http"))
+            .WithReference(schemaRegistry.GetEndpoint("http"))
+            .WaitFor(schemaRegistry)
             .WithReference(accountsDb)
             .WithReference(identity)
             .WithHttpHealthCheck(path: "/health", endpointName: "http")
@@ -108,7 +151,7 @@ public static class OpsAppHost
             .WithHttpEndpoint(port: 5107, targetPort: 5107, isProxied: false)
             .WithEnvironment("VITE_GATEWAY_URL", gridOperationsGateway.GetEndpoint("http"))
             .WithEnvironment("VITE_IDENTITY_URL", identity.GetEndpoint("https"))
-            .WithEnvironment("VITE_CONSOLE_ORIGIN", "http://localhost:5107")
+            .WithEnvironment("VITE_CONSOLE_ORIGIN", "http://ops.localhost:5107")
             .WithReference(gridOperationsGateway)
             .WaitFor(gridOperationsGateway);
 
@@ -116,23 +159,13 @@ public static class OpsAppHost
 
         // ===================== SHARED INFRASTRUCTURE (always on, ops-side) =====================
 
-        // Account/Customer services
-        var accountCustomer = builder.AddDotnetProject("account-customer", "../AccountCustomer/GridPulse.AccountCustomer.csproj")
-            .WithReference(accountsDb)
-            .WithReference(identity)
-            .WithEnvironment("AccountSeed__City", "DemoCity")
-            .WithEnvironment("AccountSeed__ZipCode", "12345")
-            .WithEnvironment("AccountSeed__StreetName", "Michigan Ave")
-            .WithEnvironment("AccountSeed__StreetNumber", "100")
-            .WithEnvironment("AccountSeed__Description", "Test account")
-            .WithEnvironment("AccountSeed__Enabled", "true");
-
         // Usage Aggregation
         var usageAggregation = builder.AddDotnetProject("usage-aggregation", "../UsageAggregation/GridPulse.UsageAggregation.csproj")
             .WithReference(gridpulseDb)
             .WithReference(kafka)
+            .WithReference(schemaRegistry.GetEndpoint("http"))
+            .WaitFor(schemaRegistry)
             .WithReference(identity)
-            .WithEnvironment("SchemaRegistry__Url", schemaRegistry.GetEndpoint("http"))
             .WithEnvironment("Stripe__SecretKey", "sk_test_demo")
             .WithEnvironment("Stripe__WebhookSigningSecret", "whsec_demo")
             .WithEnvironment("services__identity__http__0", identity.GetEndpoint("http"))
@@ -142,12 +175,16 @@ public static class OpsAppHost
         var meterSimulator = builder.AddDotnetProject("meter-simulator", "../MeterSimulator/GridPulse.MeterSimulator.csproj")
             .WithReference(accountCustomer)
             .WithReference(kafka)
-            .WithEnvironment("SchemaRegistry__Url", schemaRegistry.GetEndpoint("http"))
+            .WithReference(schemaRegistry.GetEndpoint("http"))
+            .WaitFor(schemaRegistry)
             .WithReference(identity)
+            .WithEnvironment("M2MClient__Secret", "M2MSecretValue")
             .WithEnvironment("MeterSimulator__SmokeTest", isStandaloneAppHost ? "false" : "true")
-            .WithEnvironment("MeterSimulator__StreetName", "DemoStreet")
-            .WithEnvironment("MeterSimulator__StartingAddress", "500")
-            .WithEnvironment("MeterSimulator__BuildingsPerSide", "4");
+            .WithEnvironment("MeterSimulator__StreetName", "Michigan Ave")
+            .WithEnvironment("MeterSimulator__StartingAddress", "100")
+            .WithEnvironment("MeterSimulator__BuildingsPerSide", "5")
+            .WithEnvironment("MeterSimulator__City", "Lansing")
+            .WithEnvironment("MeterSimulator__ZipCode", "48933");
 
         // Notification Service
         var notificationService = builder.AddNodeApp("notification-service", "../notification-service", "src/index.ts")

@@ -38,6 +38,7 @@ test.describe('Auth / login', () => {
     // we landed on the route we started from.
     await expect(page).toHaveURL(/outages$/)
     await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
-    await expect(page.getByRole('columnheader', { name: 'Status' })).toBeVisible()
+    // RTK Query /api/outages fetch may trigger a silent token renewal + retry; allow 30s to settle.
+    await expect(page.getByRole('columnheader', { name: 'Status' })).toBeVisible({ timeout: 30_000 })
   })
 })

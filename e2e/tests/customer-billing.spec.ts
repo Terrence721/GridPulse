@@ -4,8 +4,8 @@ import { expect, test } from '@playwright/test'
 // Customer billing console: the invoices/accounts side at its own origin
 // (customer-billing-console dev server, distinct from the grid-ops console).
 // global-setup discovers the grid-ops console; the customer console follows the
-// same single-parameter sourcing as AppHost.cs and defaults to http://localhost:5109.
-const CUSTOMER_URL = (process.env.E2E_CUSTOMER_CONSOLE_URL ?? 'http://localhost:5109').replace(/\/$/, '')
+// same single-parameter sourcing as AppHost.cs and defaults to http://billing.localhost:5109.
+const CUSTOMER_URL = (process.env.E2E_CUSTOMER_CONSOLE_URL ?? 'http://billing.localhost:5109').replace(/\/$/, '')
 
 // Dev demo credentials, mirrored from src/Identity/Pages/TestUsers.cs: the
 // aisha.morrison account carries the "customer" role the customer console requires.
