@@ -59,7 +59,13 @@ public sealed class ProgramStartupTests
         // Kafka has bootstrap servers but the schema-registry endpoint is missing. Building the
         // producer resolves ISchemaRegistryClient, whose factory lambda throws before any network
         // connection - so this needs no running Kafka or schema registry.
-        var result = await Launch(ValidConfig(SmokeTest: "true", ConnectionStringsKafka: "127.0.0.1:9092"));
+        // 180_000: the "Schema registry endpoint not configured" exception prints within a second,
+        // but it escapes host.RunAsync() while the OpenTelemetry MeterProvider SDK is mid-construct
+        // (see the trace in the original failure), and the host's post-crash unwind lags far past
+        // even a 120s backstop on the memory-pressured 16GB host. CensusUnreachable below exits 0 on
+        // its own in ~17-19s, so it stays at 120s; only this crash-class needs the wider bound.
+        var result = await Launch(
+            ValidConfig(SmokeTest: "true", ConnectionStringsKafka: "127.0.0.1:9092"), timeoutMs: 180_000);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("Schema registry endpoint not configured.", result.StandardError);
@@ -71,7 +77,11 @@ public sealed class ProgramStartupTests
         // SmokeTest=true skips the census/account block; with no kafka connection string and no
         // schema-registry endpoint, Aspire's Kafka settings validation throws before the producer can
         // resolve the schema registry, so this is a clean configuration failure, not a connection one.
-        var result = await Launch(ValidConfig(SmokeTest: "true"));
+        // 180_000: same crash-class unwind as SchemaRegistryNotConfigured above - the "No bootstrap
+        // servers configured." exception prints fast, but the host's post-crash teardown (with the
+        // OpenTelemetry SDK mid-construct on the Kafka producer instrumentation) lags past 120s on the
+        // loaded host. CensusUnreachable exits 0 on its own in ~17-19s, so it keeps its 120s.
+        var result = await Launch(ValidConfig(SmokeTest: "true"), timeoutMs: 180_000);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("No bootstrap servers configured.", result.StandardError);
@@ -172,9 +182,11 @@ public sealed class ProgramStartupTests
         // bounded-timeout test must not have.
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-        Task exitTask = process.WaitForExitAsync();
+        // Both waits carry the test's own cancellation token: without it, a child that never exits leaves
+        // the await hanging past the runner's own limits instead of reporting the bounded failure below.
+        Task exitTask = process.WaitForExitAsync(TestContext.Current.CancellationToken);
 
-        if (await Task.WhenAny(exitTask, Task.Delay(timeoutMs)) != exitTask)
+        if (await Task.WhenAny(exitTask, Task.Delay(timeoutMs, TestContext.Current.CancellationToken)) != exitTask)
         {
             TryKill(process);
 

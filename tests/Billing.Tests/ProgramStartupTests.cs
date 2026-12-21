@@ -46,7 +46,8 @@ public sealed class ProgramStartupTests
         "services__schema-registry__http__0",
         "ConnectionStrings__kafka",
         "Stripe__SecretKey",
-        "Stripe__WebhookSigningSecret"
+        "Stripe__WebhookSigningSecret",
+        "ConnectionStrings__gridpulsedb"
     ];
 
     // appsettings.json ships Billing:PaymentTermsDays = 30. Zeroing it here makes this the only failure
@@ -185,7 +186,7 @@ public sealed class ProgramStartupTests
         Assert.Contains("Startup refused: Billing is running on the committed Stripe placeholder values.", result.AllOutput);
     }
 
-    private static async Task<LaunchResult> Launch(Dictionary<string, string> config, int timeoutMs = 60_000)
+    private static async Task<LaunchResult> Launch(Dictionary<string, string> config, int timeoutMs = 120_000)
     {
         if (!System.IO.File.Exists(AppDll))
         {

@@ -63,7 +63,11 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingIdentityHttpEndpoint_StartsWithTolerantAuth()
     {
-        var result = await LaunchAsync(without: ["services__identity__http__0"]);
+        var result = await LaunchAsync(
+            without: ["services__identity__http__0"],
+            listenOn: "http://127.0.0.1:0",
+            timeoutMs: 120_000,
+            waitForStdOut: "Application started");
 
         // Process starts gracefully - AddApiAuthentication falls back to no auth schemes
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
@@ -78,13 +82,15 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingIdentityHttpsEndpoint_StartsWithTolerantAuth()
     {
-        // 60_000 rather than the 20_000 default and a port-0 listener, the same hardening as
-        // FullyConfiguredStartup above: reaching Kestrel can lag past the default deadline on
-        // a loaded machine, and the app's default listen address can collide with a busy port.
+        // 120_000 rather than the 20_000 default and a port-0 listener, the same hardening as the GridOperationsGateway
+        // sibling: on a loaded machine - here the whole suite plus the live AppHost stack competing for memory -
+        // reaching Kestrel can lag well past a 60_000 backstop, which flaked this test with stdout still empty.
+        // The announcement, not the window, is what ends the wait.
         var result = await LaunchAsync(
             without: ["services__identity__https__0"],
             listenOn: "http://127.0.0.1:0",
-            timeoutMs: 60_000);
+            timeoutMs: 120_000,
+            waitForStdOut: "Application started");
 
         // Process starts gracefully - AddApiAuthentication falls back to no auth schemes
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
@@ -103,7 +109,7 @@ public sealed class ProgramStartupTests
         var result = await LaunchAsync(
             without: ["services__schema-registry__http__0"],
             listenOn: "http://127.0.0.1:0",
-            timeoutMs: 60_000);
+            timeoutMs: 120_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("Schema registry endpoint not configured.", result.StandardError);
@@ -119,7 +125,7 @@ public sealed class ProgramStartupTests
         var result = await LaunchAsync(
             without: ["ConnectionStrings__kafka"],
             listenOn: "http://127.0.0.1:0",
-            timeoutMs: 60_000);
+            timeoutMs: 120_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("No bootstrap servers configured.", result.StandardError);
@@ -135,7 +141,12 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task FullyConfiguredStartup_PassesEveryGateAndStartsTheHost()
     {
-        var result = await LaunchAsync(listenOn: "http://127.0.0.1:0", timeoutMs: 10_000);
+        // Waits on the announcement rather than on the window (see waitForStdOut in LaunchAsync): the old
+        // 10_000 fixed wait was the whole test, and a child process started while the suite and the live
+        // AppHost stack were competing for the machine had not reached Kestrel by then - the deadline hit
+        // with stdout still empty, so "Application started" was never read. 30_000 is only the backstop;
+        // a healthy gateway is stopped as soon as it says it has started.
+        var result = await LaunchAsync(listenOn: "http://127.0.0.1:0", timeoutMs: 30_000, waitForStdOut: "Application started");
 
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
         Assert.Contains("Now listening on", result.StandardOutput);
@@ -152,10 +163,14 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task AllowedCorsOriginsEnvironmentKeyAbsent_StillStartsBecauseAppsettingsSuppliesOne()
     {
+        // Same treatment as FullyConfiguredStartup above: this control used to burn its whole 10s window on
+        // purpose, so under whole-suite load it was the deadline that ended the run, with stdout drained as
+        // "" and "Application started" never read.
         var result = await LaunchAsync(
             without: ["CustomerBillingGateway__AllowedCorsOrigins__0"],
             listenOn: "http://127.0.0.1:0",
-            timeoutMs: 10_000);
+            timeoutMs: 30_000,
+            waitForStdOut: "Application started");
 
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
         Assert.Contains("Application started", result.StandardOutput);
@@ -173,14 +188,16 @@ public sealed class ProgramStartupTests
     /// port, so a control run cannot fail on a busy one.
     /// </param>
     /// <param name="timeoutMs">
-    /// How long to wait for an exit. Every gate here reports within a second of startup; the slack is for
-    /// process start, and for the control scenarios, where not exiting is the result.
+    /// How long to wait for an exit or, when supplied, <paramref name="waitForStdOut"/>. Every gate here reports
+    /// within a second of startup; the slack is for process start and for the control scenarios.
     /// </param>
+    /// <param name="waitForStdOut">If supplied, stop waiting once this text appears on standard output.</param>
     private static async Task<LaunchResult> LaunchAsync(
         string[]? without = null,
         Dictionary<string, string>? overrides = null,
         string? listenOn = null,
-        int timeoutMs = 20_000)
+        int timeoutMs = 20_000,
+        string? waitForStdOut = null)
     {
         if (!File.Exists(AppDll))
         {
@@ -235,31 +252,57 @@ public sealed class ProgramStartupTests
         }
 
         using var process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {AppDll}.");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stdout = new System.Text.StringBuilder();
+        var stderr = new System.Text.StringBuilder();
+        var stdoutMatched = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // Drained before waiting on exit: both streams fill a fixed pipe buffer, and a gateway printing a full
-        // stack trace would block on writing once it is full while this side waited on the exit.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        // Drain both streams concurrently so a full pipe cannot block startup, while watching stdout for the
+        // requested lifecycle announcement before the overall deadline expires.
+        var stdoutTask = CaptureAsync(process.StandardOutput, stdout, waitForStdOut, stdoutMatched, cancellationToken);
+        var stderrTask = CaptureAsync(process.StandardError, stderr, null, null, cancellationToken);
 
-        var exitTask = process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        var timedOut = await Task.WhenAny(exitTask, Task.Delay(timeoutMs, TestContext.Current.CancellationToken)) != exitTask;
+        var exitTask = process.WaitForExitAsync(cancellationToken);
+        var outputTask = waitForStdOut is null ? Task.Delay(Timeout.Infinite, cancellationToken) : stdoutMatched.Task;
+        var completed = await Task.WhenAny(exitTask, outputTask, Task.Delay(timeoutMs, cancellationToken));
+        var timedOut = completed != exitTask;
 
         if (timedOut)
         {
             TryKill(process);
             // Let the killed process settle so its exit task is not left unobserved and the pipes close.
-            await Task.WhenAny(exitTask, Task.Delay(2_000, TestContext.Current.CancellationToken));
+            await Task.WhenAny(exitTask, Task.Delay(2_000, cancellationToken));
         }
         else
         {
             await exitTask;
         }
 
+        await TextAsync(stdoutTask);
+        await TextAsync(stderrTask);
+
         return new LaunchResult(
             timedOut,
             process.HasExited ? process.ExitCode : 0,
-            await TextAsync(stdoutTask),
-            await TextAsync(stderrTask));
+            stdout.ToString(),
+            stderr.ToString());
+    }
+
+    private static async Task CaptureAsync(
+        StreamReader reader,
+        System.Text.StringBuilder output,
+        string? marker,
+        TaskCompletionSource<bool>? markerFound,
+        CancellationToken cancellationToken)
+    {
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            output.AppendLine(line);
+            if (marker is not null && line.Contains(marker, StringComparison.Ordinal))
+            {
+                markerFound!.TrySetResult(true);
+            }
+        }
     }
 
     private static void TryKill(Process process)
@@ -278,14 +321,14 @@ public sealed class ProgramStartupTests
     }
 
     // Guard on the stream reads so a hung child cannot turn a scenario into a test-runner timeout.
-    private static async Task<string> TextAsync(Task<string> readTask)
+    private static async Task TextAsync(Task readTask)
     {
         if (await Task.WhenAny(readTask, Task.Delay(5_000, TestContext.Current.CancellationToken)) != readTask)
         {
-            return "(stream not finished)";
+            return;
         }
 
-        return await readTask;
+        await readTask;
     }
 
     // Turns "it never exited" into a readable failure instead of a bare 0-vs-1 mismatch.

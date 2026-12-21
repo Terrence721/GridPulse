@@ -99,13 +99,23 @@ public sealed class MeterReadingConsumerTests
             }
         };
 
+    // Every wait here is condition-driven, so this deadline only bounds how long a regression hangs before
+    // it reports. 60s rather than 10s: with a mocked Consume the loop costs nothing but thread-pool
+    // scheduling, and 10s was calibrated on an idle machine - running the whole solution alongside the live
+    // AppHost stack, the consumer can be starved long enough to miss it.
+    private static readonly TimeSpan WaitDeadline = TimeSpan.FromSeconds(60);
+
     // A mocked Consume returns instantly, so a bare Returns(...) turns the poll loop into
     // a spin that processes the same message thousands of times before the test can stop
     // it. Sequencing a final call that throws OperationCanceledException stands in for the
-    // real consumer unblocking on shutdown, which ExecuteAsync reads as "stop polling".
+    // real consumer unblocking on shutdown, which ExecuteAsync reads as "stop polling" - so every test
+    // starts its consumer with an unbounded token, for the same reason SustainedEmptyPolls writes one. A
+    // token that expires on its own always beats the deadline below: it starts counting before StartAsync,
+    // the deadline only after it returns, so it cancels the loop before the signal can ever be set, and a
+    // healthy consumer fails with "never reached the point the test was waiting for".
     private static async Task WaitForAsync(Task signal, MeterReadingConsumer service)
     {
-        var completed = await Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(10)));
+        var completed = await Task.WhenAny(signal, Task.Delay(WaitDeadline, TestContext.Current.CancellationToken));
         if (completed != signal)
         {
             throw new TimeoutException("MeterReadingConsumer never reached the point the test was waiting for.");
@@ -132,7 +142,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(publisher.FirstPublish, service);
 
@@ -182,7 +192,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(publisher.FirstPublish, service);
 
@@ -229,7 +239,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(publisher.FirstPublish, service);
 
@@ -287,7 +297,7 @@ public sealed class MeterReadingConsumerTests
         using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
 
-        var completed = await Task.WhenAny(service.ExecuteTask!, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        var completed = await Task.WhenAny(service.ExecuteTask!, Task.Delay(WaitDeadline, TestContext.Current.CancellationToken));
         Assert.Same(service.ExecuteTask, completed);
         await service.StopAsync(CancellationToken.None);
 
@@ -329,7 +339,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(publisher.FirstPublish, service);
 
@@ -376,7 +386,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(secondPollStarted.Task, service);
 
@@ -423,7 +433,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(publisher.FirstPublish, service);
 
@@ -478,7 +488,7 @@ public sealed class MeterReadingConsumerTests
         var logger = new CapturingLogger<MeterReadingConsumer>();
         var service = new MeterReadingConsumer(consumer.Object, provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IDeadLetterProducer>(), logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
         await service.StartAsync(cts.Token);
         await WaitForAsync(publisher.FirstPublish, service);
 

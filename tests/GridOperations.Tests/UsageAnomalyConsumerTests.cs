@@ -557,16 +557,28 @@ public sealed class UsageAnomalyConsumerTests
         Assert.False(service.ExecuteTask!.IsFaulted);
     }
 
+
+    // Every wait in this file is condition-driven, so this deadline only bounds how long a regression hangs
+    // before it reports. 60s rather than 10s: with a mocked Consume the loop costs nothing but thread-pool
+    // scheduling, and 10s was calibrated on an idle machine - running the whole solution alongside the live
+    // AppHost stack, the consumer can be starved long enough to miss it.
+    private static readonly TimeSpan WaitDeadline = TimeSpan.FromSeconds(60);
+
     // Polling until the consumer has visibly done the thing under test, then stopping it. The predicate is
     // re-read on a short interval; the outer timeout is what turns a consumer that never got there into a
     // test failure with a useful message instead of a hang.
     private static async Task RunUntilAsync(UsageAnomalyConsumer service, Func<Task<bool>> condition)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        // Unbounded token, for the same reason SustainedEmptyPollsAbove writes one: the mocked Consume sequence
+        // ends with a deliberate OperationCanceledException, and that is what has to end the loop. A token that
+        // expires on its own always beats the polling deadline below - it starts counting before StartAsync,
+        // the deadline only after it returns - so it cancels the loop before the test's condition can ever be
+        // read, and a healthy consumer fails with "never reached the point the test was waiting for".
+        using var cts = new CancellationTokenSource();
 
         await service.StartAsync(cts.Token);
 
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        var deadline = DateTimeOffset.UtcNow + WaitDeadline;
         while (DateTimeOffset.UtcNow < deadline)
         {
             if (await condition())
