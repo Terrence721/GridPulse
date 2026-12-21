@@ -42,6 +42,17 @@ public sealed class M2MClientCredentialsHandler : DelegatingHandler
     private string _accessToken = string.Empty;
     private DateTimeOffset _accessTokenExpiresAtUtc;
 
+    // Max number of distinct token caches (per authority/clientId combination) to prevent unbounded growth
+    private const int MaxCachedTokens = 100;
+    private static readonly Dictionary<string, CachedToken> TokenCache = new();
+    private static readonly object _tokenCacheLock = new();
+
+    private sealed class CachedToken
+    {
+        public string AccessToken { get; set; } = string.Empty;
+        public DateTimeOffset ExpiresAtUtc { get; set; }
+    }
+
     public M2MClientCredentialsHandler(string? authority, string clientId, string? clientSecret)
         : base(new SocketsHttpHandler())
     {

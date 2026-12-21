@@ -22,11 +22,13 @@ builder.Services.AddSingleton<ISchemaRegistryClient>(_ =>
         ?? throw new InvalidOperationException("Schema registry endpoint not configured.");
     return new CachedSchemaRegistryClient(new SchemaRegistryConfig { Url = schemaRegistryUrl });
 });
-builder.AddKafkaProducer<string, MeterReadingRaw>("kafka", settings => settings.DisableHealthChecks = true, (sp, producerBuilder) =>
-{
-    var schemaRegistry = sp.GetRequiredService<ISchemaRegistryClient>();
-    producerBuilder.SetValueSerializer(new AvroSerializer<MeterReadingRaw>(schemaRegistry).AsSyncOverAsync());
-});
+builder.AddKafkaProducer<string, MeterReadingRaw>(
+    "kafka",
+    (sp, producerBuilder) =>
+    {
+        var schemaRegistry = sp.GetRequiredService<ISchemaRegistryClient>();
+        producerBuilder.SetValueSerializer(new AvroSerializer<MeterReadingRaw>(schemaRegistry).AsSyncOverAsync());
+    });
 var censusGeocoderBaseUrl = builder.Configuration[$"{MeterSimulatorOptions.SectionName}:CensusGeocoderBaseUrl"];
 if (string.IsNullOrWhiteSpace(censusGeocoderBaseUrl))
 {

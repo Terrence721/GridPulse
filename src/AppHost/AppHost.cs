@@ -65,7 +65,11 @@ if (isStandaloneAppHost)
 // (commit 4e9e3e5) collapsed this to PLAINTEXT://kafka.dev.internal:9093,
 // which is only a Docker-network alias under DCP 17 and is unreachable from
 // the host, parking kafka and every downstream resource.
-kafka = kafka.WithKafkaUI();
+// kafka-ui is the one infra container without a --memory cap: WithKafkaUI leaves it
+// bounded only by the WSL VM, so Docker reports it against ~8 GB and it reads as ~4%.
+// Cap it like the others so the app stays bounded on any host.
+kafka = kafka.WithKafkaUI()
+    .WithContainerRuntimeArgs("--cpus=0.5", "--memory=768m");
 
 var schemaRegistry = builder.AddContainer("schema-registry", "confluentinc/cp-schema-registry", "8.3.1")
     .WithEnvironment("SCHEMA_REGISTRY_HOST_NAME", "schema-registry")
