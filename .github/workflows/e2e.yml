@@ -94,8 +94,8 @@ jobs:
           MAX_WAIT=300
           ELAPSED=0
           while [ $ELAPSED -lt $MAX_WAIT ]; do
-            if curl -s -o /dev/null -f http://localhost:5107/; then
-              echo "Console is healthy at http://localhost:5107"
+            if curl -s -o /dev/null -f http://ops.localhost:5107/; then
+              echo "Console is healthy at http://ops.localhost:5107"
               exit 0
             fi
             sleep 5
@@ -108,7 +108,7 @@ jobs:
       - name: Run Playwright E2E tests
         env:
           CI: 1
-          E2E_CONSOLE_URL: http://localhost:5107
+          E2E_CONSOLE_URL: http://ops.localhost:5107
           E2E_CONSOLE_READY_TIMEOUT_MS: 300000
         run: yarn workspace gridpulse-e2e test
 
