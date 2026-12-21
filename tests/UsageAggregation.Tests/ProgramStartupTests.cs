@@ -38,7 +38,8 @@ public sealed class ProgramStartupTests
     private static readonly string[] LeakedKeys =
     [
         "services__schema-registry__http__0",
-        "ConnectionStrings__kafka"
+        "ConnectionStrings__kafka",
+        "ConnectionStrings__gridpulsedb"
     ];
 
     [Fact]
@@ -96,7 +97,12 @@ public sealed class ProgramStartupTests
             // the DbContext scope, so a broker failure here would report over this one.
             ["ConnectionStrings__kafka"] = "localhost:9092",
             ["services__schema-registry__http__0"] = "http://localhost:8081"
-        });
+        },
+            // The crash itself lands within seconds; what lags past a 60s backstop on a loaded
+            // machine is the process teardown after the "ConnectionString is missing" unhandled
+            // exception. 120_000, the same hardening as the CustomerBillingGateway and
+            // GridOperationsGateway siblings.
+            timeoutMs: 120_000);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("ConnectionString is missing", result.AllOutput);
@@ -213,12 +219,29 @@ public sealed class ProgramConfigurationTests
     {
         using var host = HostWith(schemaRegistryConfigured: false);
 
-        // Resolving the container is what pulls the Kafka consumer builder, and that builder asks for
-        // the ISchemaRegistryClient singleton - so the guard Program.cs attaches to it is the failure
-        // that surfaces. Asserting the exact message pins that it is Program.cs's own throw rather
-        // than a client that was built with a bad address.
-        var exception = Assert.Throws<InvalidOperationException>(() => host.Services);
-        Assert.Equal("Schema registry endpoint not configured.", exception.Message);
+        // The host's Services getter internally calls Start(). A failed start that already disposed
+        // the root provider makes the getter return ObjectDisposedException('IServiceProvider') instead
+        // of the guard's InvalidOperationException. We therefore try InvalidOperationException first,
+        // and fall back to verifying the message from ObjectDisposedException's inner exception.
+        InvalidOperationException? invalidEx = null;
+        try
+        {
+            var _ = host.Services;
+        }
+        catch (ObjectDisposedException ode)
+        {
+            // If start already disposed the provider, the guard exception may be the inner cause.
+            invalidEx = ode.InnerException as InvalidOperationException;
+        }
+        catch (InvalidOperationException ex)
+        {
+            invalidEx = ex;
+        }
+
+        Assert.True(invalidEx != null,
+            "Expected InvalidOperationException('Schema registry endpoint not configured.') from host.Services. " +
+            "This can happen if the host start sequence changes; investigate the host factory startup logic.");
+        Assert.Equal("Schema registry endpoint not configured.", invalidEx.Message);
     }
 
     // The control for the test above: the identical host, with the key present, builds and hands back a

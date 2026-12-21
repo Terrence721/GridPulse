@@ -125,7 +125,8 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingIdentityHttpEndpoint_FailsStartupWithTheNamedGuard()
     {
-        var result = await LaunchAsync(without: ["services__identity__http__0"]);
+        // 120_000 rather than the 20_000 default, for the same reason as the schema-registry scenario below.
+        var result = await LaunchAsync(without: ["services__identity__http__0"], timeoutMs: 120_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("Identity endpoint not configured.", result.StandardError);
@@ -140,7 +141,8 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingIdentityHttpsEndpoint_FailsStartupWithTheNamedGuard()
     {
-        var result = await LaunchAsync(without: ["services__identity__https__0"]);
+        // 120_000 rather than the 20_000 default, for the same reason as the schema-registry scenario below.
+        var result = await LaunchAsync(without: ["services__identity__https__0"], timeoutMs: 120_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("Identity HTTPS endpoint not configured.", result.StandardError);
@@ -156,10 +158,14 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingSchemaRegistryEndpoint_FailsTheHostStartWithTheNamedGuard()
     {
-        // 60_000 rather than the 20_000 default: the guard's crash is printed within seconds of startup,
-        // but the process's final exit can lag past the default deadline on a loaded machine (the host
-        // teardown that follows a failed host start), which flaked this test in CI.
-        var result = await LaunchAsync(without: ["services__schema-registry__http__0"], timeoutMs: 60_000);
+        // 180_000: the "Schema registry endpoint not configured." guard prints within a second, but it
+        // escapes app.Run() at Program.cs:139 while the OpenTelemetry MeterProvider SDK is mid-constructing
+        // its Kafka-consumer instrumentation, so the host's post-crash unwind lags far past even a 120s
+        // backstop on the memory-pressured host. Same crash class as MeterSimulator's schema-registry
+        // scenario, which needed 180_000. MissingKafkaBootstrapServers below is the identical host-start
+        // crash; the two identity-guard tests throw earlier on the builder (before the host exists) and
+        // keep their 120_000.
+        var result = await LaunchAsync(without: ["services__schema-registry__http__0"], timeoutMs: 180_000);
 
         Assert.NotEqual(0, AssertExited(result));
         Assert.Contains("Schema registry endpoint not configured.", result.StandardError);
@@ -171,9 +177,11 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task MissingKafkaBootstrapServers_FailsTheHostStartWithTheNamedGuard()
     {
-        // 60_000 rather than the 20_000 default, for the same reason as the schema-registry scenario
-        // above.
-        var result = await LaunchAsync(without: ["ConnectionStrings__kafka"], timeoutMs: 60_000);
+        // 180_000: the "No bootstrap servers configured." guard is Aspire.Confluent.Kafka's own settings
+        // validation, reached the same way the schema-registry guard is - inside the host start, with the
+        // OpenTelemetry Kafka-instrumentation mid-construct - so its post-crash unwind lags past a 120s
+        // backstop on the memory-pressured host. Identical to the schema-registry scenario above.
+        var result = await LaunchAsync(without: ["ConnectionStrings__kafka"], timeoutMs: 180_000);
 
         Assert.NotEqual(0, AssertExited(result));
         // Aspire.Confluent.Kafka's own settings validation (KafkaConsumerSettings.Validate), reached the
@@ -191,7 +199,12 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task FullyConfiguredStartup_PassesEveryGateAndStartsTheHost()
     {
-        var result = await LaunchAsync(listenOn: "http://127.0.0.1:0", timeoutMs: 10_000);
+        // Waits on the announcement rather than on the window (see waitForStdOut in LaunchAsync): the old
+        // 10_000 fixed wait was the whole test, and a child process started while the suite and the live
+        // AppHost stack were competing for the machine had not reached Kestrel by then - the deadline hit
+        // with stdout still empty. 30_000 is only the backstop; a healthy gateway is stopped as soon as it
+        // says "Application started".
+        var result = await LaunchAsync(listenOn: "http://127.0.0.1:0", timeoutMs: 30_000, waitForStdOut: "Application started");
 
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
         Assert.Contains("Now listening on", result.StandardOutput);
@@ -208,10 +221,15 @@ public sealed class ProgramStartupTests
     [Fact]
     public async Task AllowedCorsOriginsEnvironmentKeyAbsent_StillStartsBecauseAppsettingsSuppliesOne()
     {
+        // Same treatment as FullyConfiguredStartup above: this control used to burn its whole 10s window on
+        // purpose, so under whole-suite load it was the deadline that ended the run - with stdout drained as
+        // "" and "Application started" never read. Waiting on the announcement stops the host the moment it
+        // has proven itself, and 30_000 is only the backstop.
         var result = await LaunchAsync(
             without: ["GridOperationsGateway__AllowedCorsOrigins__0"],
             listenOn: "http://127.0.0.1:0",
-            timeoutMs: 10_000);
+            timeoutMs: 30_000,
+            waitForStdOut: "Application started");
 
         Assert.True(result.TimedOut, $"Expected the gateway to stay running; it exited with {result.ExitCode}.\n{result.AllOutput}");
         Assert.Contains("Application started", result.StandardOutput);
@@ -229,14 +247,16 @@ public sealed class ProgramStartupTests
     /// free port, so a control run cannot fail on a busy one.
     /// </param>
     /// <param name="timeoutMs">
-    /// How long to wait for an exit. Every gate here reports within a second of startup; the slack is for
-    /// process start, and for the control scenarios, where not exiting is the result.
+    /// How long to wait for an exit or, when supplied, <paramref name="waitForStdOut"/>. Every gate here
+    /// reports within a second of startup; the slack is for process start and for the control scenarios.
     /// </param>
+    /// <param name="waitForStdOut">If supplied, stop a healthy host as soon as this text appears on stdout.</param>
     private static async Task<LaunchResult> LaunchAsync(
         string[]? without = null,
         Dictionary<string, string>? overrides = null,
         string? listenOn = null,
-        int timeoutMs = 20_000)
+        int timeoutMs = 20_000,
+        string? waitForStdOut = null)
     {
         if (!File.Exists(AppDll))
         {
@@ -292,13 +312,16 @@ public sealed class ProgramStartupTests
 
         using var process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {AppDll}.");
 
-        // Drained before waiting on exit: both streams fill a fixed pipe buffer, and a gateway printing a
-        // full stack trace would block on writing once it is full while this side waited on the exit.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        // Drain stdout line-by-line so a successful control can stop as soon as the host announces startup,
+        // while also retaining the complete output. Stderr is drained independently to avoid pipe blocking.
+        var outputSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stdoutTask = ReadOutputAsync(process.StandardOutput, waitForStdOut, outputSeen);
         var stderrTask = process.StandardError.ReadToEndAsync();
 
         var exitTask = process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        var timedOut = await Task.WhenAny(exitTask, Task.Delay(timeoutMs, TestContext.Current.CancellationToken)) != exitTask;
+        var deadlineTask = Task.Delay(timeoutMs, TestContext.Current.CancellationToken);
+        var completedTask = await Task.WhenAny(exitTask, outputSeen.Task, deadlineTask);
+        var timedOut = completedTask != exitTask;
 
         if (timedOut)
         {
@@ -316,6 +339,25 @@ public sealed class ProgramStartupTests
             process.HasExited ? process.ExitCode : 0,
             await TextAsync(stdoutTask),
             await TextAsync(stderrTask));
+    }
+
+    private static async Task<string> ReadOutputAsync(
+        StreamReader reader,
+        string? expectedText,
+        TaskCompletionSource outputSeen)
+    {
+        var output = new System.Text.StringBuilder();
+
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            output.AppendLine(line);
+            if (expectedText is not null && line.Contains(expectedText, StringComparison.Ordinal))
+            {
+                outputSeen.TrySetResult();
+            }
+        }
+
+        return output.ToString();
     }
 
     private static void TryKill(Process process)
