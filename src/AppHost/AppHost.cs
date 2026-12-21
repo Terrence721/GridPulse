@@ -102,13 +102,17 @@ var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", () => Se
 var identitySmokeTestClientSecret = builder.AddParameter("identity-smoke-test-client-secret", () => SecretPlaceholders.IdentitySmokeTestClientSecret, secret: true);
 var m2mClientSecret = builder.AddParameter("m2m-client-secret", () => SecretPlaceholders.IdentityM2MClientSecret, secret: true);
 // The console's host-visible origin (what the browser uses). Overridable via
-// `--params-file` or the CONSOLE_ORIGIN env var; defaults to the Aspire dev port.
-var consoleOrigin = builder.AddParameter("console-origin", () => "http://localhost:5107");
+// `--params-file` or the CONSOLE_ORIGIN env var. Defaults to the hostname form so it
+// lines up with the standalone hosts and the e2e baseURL (ops.localhost); a plain
+// `localhost` origin would not be in Identity's CORS allow-list when the browser is
+// on ops.localhost, so the OIDC discovery fetch gets no Access-Control-Allow-Origin.
+var consoleOrigin = builder.AddParameter("console-origin", () => "http://ops.localhost:5107");
 // The customer console's host-visible origin, same pattern as consoleOrigin: overridable
-// via --params-file or the CUSTOMER_ORIGIN env var; defaults to the Aspire dev port. Both
-// the Identity customer client's registered origins and the BFF's CORS allow-list come
+// via --params-file or the CUSTOMER_ORIGIN env var; defaults to the hostname form
+// (billing.localhost) so it matches the standalone hosts and the e2e customer URL.
+// Both the Identity customer client's registered origins and the BFF's CORS allow-list come
 // from this one parameter, so the pair can't drift apart.
-var customerOrigin = builder.AddParameter("customer-origin", () => "http://localhost:5109");
+var customerOrigin = builder.AddParameter("customer-origin", () => "http://billing.localhost:5109");
 // Webhook hardening (audit item 8a). The signing secret follows the same placeholder pattern as
 // the four above: a committed dev-only fallback, overridable through user-secrets/--params-file/an
 // environment variable, that the service itself refuses outside Development. The allowlist is the

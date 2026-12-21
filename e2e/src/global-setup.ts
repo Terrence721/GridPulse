@@ -73,7 +73,7 @@ async function verifyOidcDiscovery(identityUrl: string): Promise<void> {
 }
 
 export default async function setup() {
-  const consoleUrl = (process.env.E2E_CONSOLE_URL ?? 'http://localhost:5107').replace(/\/$/, '')
+  const consoleUrl = (process.env.E2E_CONSOLE_URL ?? 'http://ops.localhost:5107').replace(/\/$/, '')
   const timeoutMs = Number(process.env.E2E_CONSOLE_READY_TIMEOUT_MS ?? 120_000)
 
   // 1) Wait for the console to be up.
